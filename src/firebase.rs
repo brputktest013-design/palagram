@@ -1,0 +1,698 @@
+//! Синхронизация Palagram с Firebase (Firestore + Auth) через REST.
+//!
+//! Работает без Firebase SDK: конфиг читается из `firebase-config.json`,
+//! вход — анонимный или по ключу, который выдаёт Telegram-бот после проверки кода.
+//! Если конфига нет или он пустой, приложение остаётся полностью локальным.
+
+use gloo_net::http::Request;
+use gloo_timers::future::TimeoutFuture;
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::collections::HashMap;
+use wasm_bindgen::JsValue;
+
+use crate::model::{AppState, Msg, Post, User};
+
+const CONFIG_KEY: &str = "palagram_fb_config";
+const AUTH_KEY: &str = "palagram_fb_auth";
+const CREDS_KEY: &str = "palagram_fb_creds";
+const SENT_KEY: &str = "palagram_fb_sent";
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct Config {
+    #[serde(rename = "apiKey", alias = "api_key")]
+    api_key: String,
+    #[serde(rename = "projectId", alias = "project_id")]
+    project_id: String,
+    #[serde(default)]
+    api: String,
+}
+
+impl Config {
+    fn valid(&self) -> bool {
+        self.api_key.len() > 20
+            && !self.api_key.contains("YOUR_")
+            && !self.project_id.is_empty()
+            && !self.project_id.contains("YOUR_")
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+struct Auth {
+    id_token: String,
+    refresh_token: String,
+    expires_at: f64,
+    uid: String,
+    #[serde(default)]
+    email: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+struct Creds {
+    email: String,
+    password: String,
+}
+
+/* ------------------------------ запуск ------------------------------ */
+
+pub fn start(state: RwSignal<AppState>, me: RwSignal<Option<String>>) {
+    spawn_local(async move {
+        let mut config = load_config().await;
+        let mut tick: u32 = 0;
+        let mut last_error = String::new();
+        loop {
+            if config.is_none() && tick % 4 == 0 {
+                config = load_config().await;
+            }
+            if let Some(cfg) = config.clone() {
+                match sync_once(state, me, &cfg).await {
+                    Ok(()) => last_error.clear(),
+                    Err(error) => {
+                        if error != last_error {
+                            log(&format!("firebase: {error}"));
+                            last_error = error;
+                        }
+                    }
+                }
+            }
+            tick = tick.wrapping_add(1);
+            TimeoutFuture::new(if config.is_some() { 4_000 } else { 15_000 }).await;
+        }
+    });
+}
+
+/// Запоминает ключ Firebase, полученный от бота. Со следующего цикла
+/// синхронизация пойдёт уже в аккаунт этого пользователя.
+pub fn set_login(email: &str, password: &str) {
+    if email.is_empty() || password.is_empty() {
+        return;
+    }
+    let creds = Creds {
+        email: email.to_string(),
+        password: password.to_string(),
+    };
+    if let Ok(raw) = serde_json::to_string(&creds) {
+        storage_set(CREDS_KEY, &raw);
+    }
+    storage_remove(AUTH_KEY);
+}
+
+/// Выход: облачная сессия больше не используется.
+pub fn clear_login() {
+    storage_remove(AUTH_KEY);
+    storage_remove(CREDS_KEY);
+}
+
+/* --------------------------- конфигурация --------------------------- */
+
+async fn load_config() -> Option<Config> {
+    if let Some(raw) = storage_get(CONFIG_KEY) {
+        if let Ok(config) = serde_json::from_str::<Config>(&raw) {
+            if config.valid() {
+                apply_api(&config);
+                return Some(config);
+            }
+        }
+    }
+    if let Some(source) = crate::app::query_param("fb") {
+        let text = if source.trim_start().starts_with('{') {
+            Some(source)
+        } else {
+            let response = Request::get(&source).send().await.ok()?;
+            if !response.ok() {
+                return None;
+            }
+            response.text().await.ok()
+        };
+        if let Some(text) = text {
+            if let Ok(config) = serde_json::from_str::<Config>(&text) {
+                if config.valid() {
+                    apply_api(&config);
+                    return Some(config);
+                }
+            }
+        }
+    }
+    let url = format!("firebase-config.json?v={}", js_sys::Date::now() as u64);
+    let response = Request::get(&url).send().await.ok()?;
+    if !response.ok() {
+        return None;
+    }
+    let text = response.text().await.ok()?;
+    let config = serde_json::from_str::<Config>(&text)
+        .ok()
+        .filter(Config::valid)?;
+    apply_api(&config);
+    Some(config)
+}
+
+fn apply_api(config: &Config) {
+    let api = config.api.trim();
+    if !api.is_empty() {
+        storage_set("palagram_api", api);
+    }
+}
+
+/* ------------------------------ запросы ------------------------------ */
+
+async fn send(request: Request) -> Result<Value, String> {
+    let response = request
+        .send()
+        .await
+        .map_err(|error| format!("сеть: {error}"))?;
+    let status = response.status();
+    let text = response.text().await.unwrap_or_default();
+    let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+    if !(200..300).contains(&status) {
+        let message = value
+            .pointer("/error/message")
+            .and_then(Value::as_str)
+            .unwrap_or("HTTP ошибка");
+        return Err(format!("{message} ({status})"));
+    }
+    Ok(value)
+}
+
+fn fs_base(config: &Config) -> String {
+    format!(
+        "https://firestore.googleapis.com/v1/projects/{}/databases/(default)/documents",
+        enc(&config.project_id)
+    )
+}
+
+fn id_base() -> String {
+    "https://identitytoolkit.googleapis.com/v1".into()
+}
+
+async fn identity(config: &Config, method: &str, body: Value) -> Result<Value, String> {
+    let url = format!("{}/{}?key={}", id_base(), method, enc(&config.api_key));
+    let request = Request::post(&url)
+        .json(&body)
+        .map_err(|error| error.to_string())?;
+    send(request).await
+}
+
+async fn token_refresh(config: &Config, refresh: &str) -> Result<Auth, String> {
+    let url = format!(
+        "https://securetoken.googleapis.com/v1/token?key={}",
+        enc(&config.api_key)
+    );
+    let body = format!(
+        "grant_type=refresh_token&refresh_token={}",
+        enc(refresh)
+    );
+    let request = Request::post(&url)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .body(body)
+        .map_err(|error| error.to_string())?;
+    let value = send(request).await?;
+    let expires = value
+        .get("expires_in")
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
+        .unwrap_or(3600.0);
+    Ok(Auth {
+        id_token: text_field(&value, "id_token"),
+        refresh_token: text_field(&value, "refresh_token"),
+        expires_at: now_sec() + expires,
+        uid: text_field(&value, "user_id"),
+        email: String::new(),
+    })
+}
+
+async fn sign_in(config: &Config, creds: &Creds) -> Result<Auth, String> {
+    let value = identity(
+        config,
+        "accounts:signInWithPassword",
+        json!({
+            "email": creds.email,
+            "password": creds.password,
+            "returnSecureToken": true,
+        }),
+    )
+    .await?;
+    Ok(auth_from_idp(&value))
+}
+
+async fn sign_up_email(config: &Config, creds: &Creds) -> Result<Auth, String> {
+    let value = identity(
+        config,
+        "accounts:signUp",
+        json!({
+            "email": creds.email,
+            "password": creds.password,
+            "returnSecureToken": true,
+        }),
+    )
+    .await?;
+    Ok(auth_from_idp(&value))
+}
+
+async fn sign_up_unknown(config: &Config) -> Result<Auth, String> {
+    let value = identity(
+        config,
+        "accounts:signUp",
+        json!({ "returnSecureToken": true }),
+    )
+    .await?;
+    Ok(auth_from_idp(&value))
+}
+
+fn auth_from_idp(value: &Value) -> Auth {
+    let expires = value
+        .get("expiresIn")
+        .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
+        .unwrap_or(3600.0);
+    Auth {
+        id_token: text_field(value, "idToken"),
+        refresh_token: text_field(value, "refreshToken"),
+        expires_at: now_sec() + expires,
+        uid: text_field(value, "localId"),
+        email: String::new(),
+    }
+}
+
+fn text_field(value: &Value, key: &str) -> String {
+    value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+}
+
+async fn ensure_auth(config: &Config) -> Result<Auth, String> {
+    let creds = load_creds();
+    let cached = load_auth();
+    if let Some(auth) = cached {
+        let same_user = match &creds {
+            Some(c) => auth.email == c.email,
+            None => auth.email.is_empty(),
+        };
+        if same_user && auth.expires_at > now_sec() + 60.0 && !auth.id_token.is_empty() {
+            return Ok(auth);
+        }
+        if same_user && !auth.refresh_token.is_empty() {
+            if let Ok(mut refreshed) = token_refresh(config, &auth.refresh_token).await {
+                refreshed.email = auth.email;
+                save_auth(&refreshed);
+                return Ok(refreshed);
+            }
+        }
+    }
+    if let Some(creds) = creds {
+        match sign_in(config, &creds).await {
+            Ok(mut auth) => {
+                auth.email = creds.email;
+                save_auth(&auth);
+                Ok(auth)
+            }
+            Err(error) if error.starts_with("EMAIL_NOT_FOUND") => {
+                match sign_up_email(config, &creds).await {
+                    Ok(mut auth) => {
+                        auth.email = creds.email;
+                        save_auth(&auth);
+                        Ok(auth)
+                    }
+                    Err(error) => {
+                        if error.starts_with("EMAIL_EXISTS") {
+                            Err("Ключ Firebase не совпадает с аккаунтом".into())
+                        } else {
+                            Err(error)
+                        }
+                    }
+                }
+            }
+            Err(error) => Err(error),
+        }
+    } else {
+        let auth = sign_up_unknown(config).await?;
+        save_auth(&auth);
+        Ok(auth)
+    }
+}
+
+fn load_creds() -> Option<Creds> {
+    let raw = storage_get(CREDS_KEY)?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn load_auth() -> Option<Auth> {
+    let raw = storage_get(AUTH_KEY)?;
+    serde_json::from_str(&raw).ok()
+}
+
+fn save_auth(auth: &Auth) {
+    if let Ok(raw) = serde_json::to_string(auth) {
+        storage_set(AUTH_KEY, &raw);
+    }
+}
+
+/* ----------------------------- Firestore ----------------------------- */
+
+async fn list_docs(auth: &Auth, config: &Config, collection: &str) -> Result<Vec<Value>, String> {
+    let mut documents = Vec::new();
+    let mut page: Option<String> = None;
+    loop {
+        let mut url = format!("{}/{}?pageSize=300", fs_base(config), collection);
+        if let Some(token) = &page {
+            url.push_str("&pageToken=");
+            url.push_str(&enc(token));
+        }
+        let value = send(
+            Request::get(&url)
+                .header("Authorization", &format!("Bearer {}", auth.id_token))
+                .build()
+                .map_err(|error| error.to_string())?,
+        )
+        .await?;
+        if let Some(list) = value.get("documents").and_then(Value::as_array) {
+            documents.extend(list.iter().cloned());
+        }
+        page = value
+            .get("nextPageToken")
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        if page.is_none() || documents.len() > 3_000 {
+            break;
+        }
+    }
+    Ok(documents)
+}
+
+async fn push_doc(
+    auth: &Auth,
+    config: &Config,
+    collection: &str,
+    id: &str,
+    payload: &str,
+    chat: Option<&str>,
+    sent: &mut HashMap<String, u64>,
+) -> Result<(), String> {
+    let key = format!("{collection}/{id}");
+    let signature = hash(payload) ^ chat.map(hash).unwrap_or(0);
+    if sent.get(&key) == Some(&signature) {
+        return Ok(());
+    }
+    let mut url = format!(
+        "{}/{}/{}?updateMask.fieldPaths=json",
+        fs_base(config),
+        collection,
+        enc(id)
+    );
+    let mut fields = serde_json::Map::new();
+    fields.insert("json".into(), json!({ "stringValue": payload }));
+    if let Some(chat) = chat {
+        fields.insert("chat".into(), json!({ "stringValue": chat }));
+        url.push_str("&updateMask.fieldPaths=chat");
+    }
+    let body = json!({ "fields": fields });
+    send(
+        Request::patch(&url)
+            .header("Authorization", &format!("Bearer {}", auth.id_token))
+            .json(&body)
+            .map_err(|error| error.to_string())?,
+    )
+    .await?;
+    sent.insert(key, signature);
+    Ok(())
+}
+
+/* --------------------------- синхронизация --------------------------- */
+
+async fn sync_once(
+    state: RwSignal<AppState>,
+    me: RwSignal<Option<String>>,
+    config: &Config,
+) -> Result<(), String> {
+    let Some(name) = me.get_untracked() else {
+        return Ok(());
+    };
+    let auth = ensure_auth(config).await?;
+    let user_docs = list_docs(&auth, config, "users").await?;
+    let post_docs = list_docs(&auth, config, "posts").await?;
+    let message_docs = list_docs(&auth, config, "messages").await?;
+
+    let remote_users = parse_docs::<User>(&user_docs);
+    let remote_posts = parse_docs::<Post>(&post_docs);
+    let remote_messages = parse_messages(&message_docs);
+
+    state.update(|s| {
+        merge_users(s, &name, remote_users);
+        merge_posts(s, remote_posts);
+        merge_messages(s, remote_messages);
+    });
+
+    push_all(state, &name, config, &auth).await?;
+    Ok(())
+}
+
+fn parse_docs<T: for<'de> Deserialize<'de>>(docs: &[Value]) -> Vec<T> {
+    docs.iter()
+        .filter_map(|doc| doc.pointer("/fields/json/stringValue").and_then(Value::as_str))
+        .filter_map(|raw| serde_json::from_str::<T>(raw).ok())
+        .collect()
+}
+
+fn parse_messages(docs: &[Value]) -> Vec<(String, Msg)> {
+    docs.iter()
+        .filter_map(|doc| {
+            let chat = doc
+                .pointer("/fields/chat/stringValue")
+                .and_then(Value::as_str)?;
+            let raw = doc.pointer("/fields/json/stringValue")?.as_str()?;
+            let msg = serde_json::from_str::<Msg>(raw).ok()?;
+            Some((chat.to_string(), msg))
+        })
+        .collect()
+}
+
+fn merge_users(state: &mut AppState, me: &str, remote: Vec<User>) {
+    for mut user in remote {
+        if user.n.is_empty() {
+            continue;
+        }
+        if user.dn.is_empty() {
+            user.dn = user.n.clone();
+        }
+        if let Some(local) = state.users.get_mut(&user.n) {
+            if user.n == me {
+                merge_me(local, &user);
+            } else {
+                let mute = local.mute.clone();
+                *local = user;
+                local.mute = mute;
+            }
+        } else {
+            state.users.insert(user.n.clone(), user);
+        }
+    }
+}
+
+fn merge_me(local: &mut User, remote: &User) {
+    // Публичные поля берём с сервера, только если там более свежая запись.
+    if remote.seen <= local.seen {
+        return;
+    }
+    if !remote.dn.is_empty() {
+        local.dn = remote.dn.clone();
+    }
+    local.rank = if local.n.eq_ignore_ascii_case(crate::model::OWNER) {
+        10
+    } else {
+        remote.rank
+    };
+    local.ver = remote.ver;
+    local.prem = remote.prem;
+    if !remote.bio.is_empty() {
+        local.bio = remote.bio.clone();
+    }
+    local.hue = remote.hue;
+    local.ts = remote.ts;
+    local.nf = remote.nf.clone();
+    local.tags = remote.tags.clone();
+    local.seen = remote.seen;
+}
+
+fn merge_posts(state: &mut AppState, remote: Vec<Post>) {
+    for post in remote {
+        if post.id == 0 {
+            continue;
+        }
+        if let Some(local) = state.feed.iter_mut().find(|p| p.id == post.id) {
+            if !post.x.is_empty() {
+                local.x = post.x;
+            }
+            if !post.n.is_empty() {
+                local.n = post.n;
+            }
+            if post.ts > 0.0 {
+                local.ts = post.ts;
+            }
+            union(&mut local.lk, &post.lk);
+            union(&mut local.rt, &post.rt);
+            union(&mut local.bm, &post.bm);
+        } else {
+            state.feed.push(post);
+        }
+    }
+    state.feed.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+}
+
+fn merge_messages(state: &mut AppState, remote: Vec<(String, Msg)>) {
+    for (chat, msg) in remote {
+        if chat.is_empty() || msg.id == 0 {
+            continue;
+        }
+        let list = state.msgs.entry(chat).or_default();
+        if let Some(local) = list.iter_mut().find(|m| m.id == msg.id) {
+            merge_msg(local, &msg);
+        } else {
+            list.push(msg);
+        }
+        list.sort_by_key(|m| m.id);
+    }
+}
+
+fn merge_msg(local: &mut Msg, remote: &Msg) {
+    if local.x.is_empty() {
+        local.x = remote.x.clone();
+    }
+    if local.t.is_empty() {
+        local.t = remote.t.clone();
+    }
+    if local.f.is_empty() {
+        local.f = remote.f.clone();
+    }
+    local.rd |= remote.rd;
+    local.ed |= remote.ed;
+    if local.img.is_none() {
+        local.img = remote.img.clone();
+    }
+    if local.v.is_none() {
+        local.v = remote.v.clone();
+    }
+    if local.s.is_none() {
+        local.s = remote.s.clone();
+    }
+}
+
+fn union(target: &mut Vec<String>, source: &[String]) {
+    for value in source {
+        if !target.iter().any(|v| v == value) {
+            target.push(value.clone());
+        }
+    }
+}
+
+async fn push_all(
+    state: RwSignal<AppState>,
+    me: &str,
+    config: &Config,
+    auth: &Auth,
+) -> Result<(), String> {
+    let snapshot = state.get_untracked();
+    let mut sent = load_sent();
+    if let Some(user) = snapshot.users.get(me) {
+        if let Ok(raw) = serde_json::to_string(user) {
+            push_doc(auth, config, "users", me, &raw, None, &mut sent).await?;
+        }
+    }
+    for post in snapshot.feed.iter().rev().take(200) {
+        if let Ok(raw) = serde_json::to_string(post) {
+            push_doc(
+                auth,
+                config,
+                "posts",
+                &post.id.to_string(),
+                &raw,
+                None,
+                &mut sent,
+            )
+            .await?;
+        }
+    }
+    for (chat, messages) in snapshot.msgs.iter() {
+        let mine = chat.starts_with('#')
+            || chat
+                .split('|')
+                .any(|part| part == me);
+        if !mine {
+            continue;
+        }
+        for msg in messages.iter().rev().take(200) {
+            if let Ok(raw) = serde_json::to_string(msg) {
+                let id = format!("{}_{}", hex(chat), msg.id);
+                push_doc(auth, config, "messages", &id, &raw, Some(chat), &mut sent).await?;
+            }
+        }
+    }
+    save_sent(&sent);
+    Ok(())
+}
+
+/* ------------------------------- утилиты ------------------------------ */
+
+fn now_sec() -> f64 {
+    js_sys::Date::now() / 1000.0
+}
+
+fn enc(value: &str) -> String {
+    js_sys::encode_uri_component(value)
+        .as_string()
+        .unwrap_or_else(|| value.to_string())
+}
+
+fn hex(value: &str) -> String {
+    value
+        .as_bytes()
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+fn hash(value: &str) -> u64 {
+    let mut hash = 1469598103934665603u64;
+    for byte in value.as_bytes() {
+        hash ^= *byte as u64;
+        hash = hash.wrapping_mul(1099511628211);
+    }
+    hash
+}
+
+fn log(message: &str) {
+    web_sys::console::log_1(&JsValue::from_str(message));
+}
+
+fn storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.local_storage().ok().flatten()
+}
+
+fn storage_get(key: &str) -> Option<String> {
+    storage()?.get_item(key).ok().flatten()
+}
+
+fn storage_set(key: &str, value: &str) {
+    if let Some(storage) = storage() {
+        let _ = storage.set_item(key, value);
+    }
+}
+
+fn storage_remove(key: &str) {
+    if let Some(storage) = storage() {
+        let _ = storage.remove_item(key);
+    }
+}
+
+fn load_sent() -> HashMap<String, u64> {
+    storage_get(SENT_KEY)
+        .and_then(|raw| serde_json::from_str(&raw).ok())
+        .unwrap_or_default()
+}
+
+fn save_sent(sent: &HashMap<String, u64>) {
+    let map = if sent.len() > 5_000 {
+        HashMap::new()
+    } else {
+        sent.clone()
+    };
+    if let Ok(raw) = serde_json::to_string(&map) {
+        storage_set(SENT_KEY, &raw);
+    }
+}

@@ -1,0 +1,430 @@
+use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
+
+pub const OWNER: &str = "ilham";
+pub const ROBOT: &str = "palagram_robots";
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct User {
+    /// Логин / @никнейм.
+    pub n: String,
+    /// Отображаемое имя.
+    pub dn: String,
+    /// Хэш кода доступа.
+    pub h: String,
+    pub ts: f64,
+    pub rank: u8,
+    pub ver: bool,
+    pub prem: bool,
+    pub bio: String,
+    pub hue: u16,
+    pub seen: f64,
+    pub views: u64,
+    pub bot: bool,
+    pub sys: bool,
+    pub owner: Option<String>,
+    pub lock: String,
+    pub fol: Vec<String>,
+    pub blk: Vec<String>,
+    pub mute: Vec<String>,
+    pub tags: Vec<String>,
+    pub pins: Vec<String>,
+    pub gifs: Vec<String>,
+    #[serde(rename = "priv")]
+    pub privacy: Privacy,
+    pub nf: String,
+}
+
+impl Default for User {
+    fn default() -> Self {
+        Self {
+            n: String::new(),
+            dn: String::new(),
+            h: String::new(),
+            ts: 0.0,
+            rank: 0,
+            ver: false,
+            prem: false,
+            bio: String::new(),
+            hue: 0,
+            seen: 0.0,
+            views: 0,
+            bot: false,
+            sys: false,
+            owner: None,
+            lock: String::new(),
+            fol: Vec::new(),
+            blk: Vec::new(),
+            mute: Vec::new(),
+            tags: Vec::new(),
+            pins: Vec::new(),
+            gifs: Vec::new(),
+            privacy: Privacy::default(),
+            nf: String::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Privacy {
+    pub wr: String,
+    pub fw: String,
+    pub ls: String,
+    pub gr: String,
+}
+
+impl Default for Privacy {
+    fn default() -> Self {
+        Self {
+            wr: "all".into(),
+            fw: "all".into(),
+            ls: "all".into(),
+            gr: "all".into(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Group {
+    pub id: String,
+    pub dn: String,
+    /// "g" — группа, "c" — канал.
+    pub k: String,
+    pub own: String,
+    pub m: Vec<String>,
+    pub hue: u16,
+}
+
+impl Default for Group {
+    fn default() -> Self {
+        Self {
+            id: String::new(),
+            dn: String::new(),
+            k: "g".into(),
+            own: String::new(),
+            m: Vec::new(),
+            hue: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Msg {
+    pub id: u64,
+    pub f: String,
+    pub x: String,
+    pub t: String,
+    pub rd: bool,
+    pub sy: bool,
+    pub s: Option<String>,
+    pub img: Option<String>,
+    pub v: Option<String>,
+    pub rp: Option<u64>,
+    pub fw: Option<String>,
+    pub ed: bool,
+}
+
+impl Default for Msg {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            f: String::new(),
+            x: String::new(),
+            t: String::new(),
+            rd: false,
+            sy: false,
+            s: None,
+            img: None,
+            v: None,
+            rp: None,
+            fw: None,
+            ed: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Post {
+    pub id: u64,
+    pub n: String,
+    pub x: String,
+    pub ts: f64,
+    pub lk: Vec<String>,
+    pub rt: Vec<String>,
+    pub bm: Vec<String>,
+}
+
+impl Default for Post {
+    fn default() -> Self {
+        Self {
+            id: 0,
+            n: String::new(),
+            x: String::new(),
+            ts: 0.0,
+            lk: Vec::new(),
+            rt: Vec::new(),
+            bm: Vec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Settings {
+    pub ac: String,
+    pub bl: u32,
+    pub fs: u32,
+    pub snd: bool,
+    pub vib: bool,
+    pub fx: bool,
+    pub s3d: bool,
+    pub cpt: bool,
+    pub lite: bool,
+    pub hpv: bool,
+    pub bg: u8,
+    pub alk: bool,
+    pub shd: bool,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            ac: "#b98cff".into(),
+            bl: 30,
+            fs: 15,
+            snd: true,
+            vib: true,
+            fx: true,
+            s3d: true,
+            cpt: false,
+            lite: false,
+            hpv: false,
+            bg: 0,
+            alk: true,
+            shd: false,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+#[serde(default)]
+pub struct AppState {
+    pub users: HashMap<String, User>,
+    pub msgs: HashMap<String, Vec<Msg>>,
+    pub feed: Vec<Post>,
+    pub groups: HashMap<String, Group>,
+    pub set: Settings,
+}
+
+impl AppState {
+    pub fn normalized(mut self) -> Self {
+        self.set.bl = self.set.bl.clamp(8, 50);
+        self.set.fs = self.set.fs.clamp(13, 19);
+        if self.set.ac.is_empty() {
+            self.set.ac = Settings::default().ac;
+        }
+        if !self.users.contains_key(ROBOT) {
+            self.users.insert(ROBOT.into(), robot_user());
+        }
+        for user in self.users.values_mut() {
+            if user.dn.is_empty() {
+                user.dn = user.n.clone();
+            }
+            if user.hue == 0 && !user.n.is_empty() {
+                user.hue = hue(&user.n);
+            }
+            if user.h.is_empty() {
+                user.h = "!".into();
+            }
+        }
+        for msgs in self.msgs.values_mut() {
+            msgs.sort_by_key(|m| m.id);
+        }
+        self
+    }
+
+    pub fn display(&self, name: &str) -> String {
+        if let Some(user) = self.users.get(name) {
+            if !user.dn.is_empty() {
+                return user.dn.clone();
+            }
+        }
+        if let Some(group) = self.groups.get(name) {
+            return group.dn.clone();
+        }
+        name.to_string()
+    }
+
+    pub fn is_group(&self, name: &str) -> bool {
+        self.groups.contains_key(name)
+    }
+
+    pub fn chat_key(&self, me: &str, partner: &str) -> String {
+        if self.is_group(partner) {
+            format!("#{partner}")
+        } else {
+            dm_key(me, partner)
+        }
+    }
+
+    pub fn messages(&self, me: &str, partner: &str) -> &[Msg] {
+        self.msgs
+            .get(&self.chat_key(me, partner))
+            .map(Vec::as_slice)
+            .unwrap_or(&[])
+    }
+
+    pub fn unread(&self, me: &str, partner: &str) -> usize {
+        if self.is_group(partner) {
+            return 0;
+        }
+        self.messages(me, partner)
+            .iter()
+            .filter(|m| m.f != me && !m.rd)
+            .count()
+    }
+
+    pub fn total_unread(&self, me: &str) -> usize {
+        self.peers(me)
+            .into_iter()
+            .map(|peer| self.unread(me, &peer))
+            .sum()
+    }
+
+    /// Все личные собеседники и группы, где состоит пользователь.
+    pub fn peers(&self, me: &str) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for key in self.msgs.keys() {
+            if key.starts_with('#') {
+                continue;
+            }
+            let parts: Vec<&str> = key.split('|').collect();
+            if parts.len() != 2 {
+                continue;
+            }
+            let peer = if parts[0] == me {
+                parts[1]
+            } else if parts[1] == me {
+                parts[0]
+            } else {
+                continue;
+            };
+            if !peer.is_empty() && !out.iter().any(|p| p == peer) {
+                out.push(peer.to_string());
+            }
+        }
+        for group in self.groups.values() {
+            if group.m.iter().any(|m| m == me) && !out.iter().any(|p| p == &group.id) {
+                out.push(group.id.clone());
+            }
+        }
+        out
+    }
+
+    pub fn posts_by(&self, name: &str) -> usize {
+        self.feed.iter().filter(|p| p.n == name).count()
+    }
+}
+
+pub fn robot_user() -> User {
+    User {
+        n: ROBOT.into(),
+        dn: "Palagram Robots".into(),
+        h: "!".into(),
+        ts: 0.0,
+        rank: 0,
+        ver: true,
+        prem: false,
+        bio: "Официальный бот для создания и управления ботами Palagram.".into(),
+        hue: 200,
+        seen: 0.0,
+        views: 0,
+        bot: true,
+        sys: true,
+        owner: None,
+        lock: String::new(),
+        fol: Vec::new(),
+        blk: Vec::new(),
+        mute: Vec::new(),
+        tags: Vec::new(),
+        pins: Vec::new(),
+        gifs: Vec::new(),
+        privacy: Privacy::default(),
+        nf: String::new(),
+    }
+}
+
+pub fn dm_key(a: &str, b: &str) -> String {
+    let mut parts = [a, b];
+    parts.sort();
+    format!("{}|{}", parts[0], parts[1])
+}
+
+pub fn group_key(id: &str) -> String {
+    format!("#{id}")
+}
+
+pub fn hue(name: &str) -> u16 {
+    let sum: u32 = name.chars().map(|c| c as u32 * 7).sum();
+    (sum % 300) as u16
+}
+
+pub fn code_hash(nick: &str, code: &str) -> String {
+    let mut h: u32 = 5381;
+    for c in format!("{nick}:{code}").chars() {
+        h = h.wrapping_mul(33) ^ c as u32;
+    }
+    format!("{h:x}")
+}
+
+pub fn rank_name(rank: u8) -> &'static str {
+    match rank {
+        0 => "",
+        1 => "Новичок",
+        2 => "Участник",
+        3 => "Активный",
+        4 => "Мастер",
+        5 => "Элита",
+        6 => "Легенда",
+        7 => "Титан",
+        8 => "Мифик",
+        9 => "Космос",
+        _ => "Бог",
+    }
+}
+
+pub fn rank_color(rank: u8) -> &'static str {
+    match rank {
+        0 => "#9aa4b2",
+        1 => "#9aa4b2",
+        2 => "#6fe3a1",
+        3 => "#5fd3ff",
+        4 => "#6f9bff",
+        5 => "#b98cff",
+        6 => "#ffd166",
+        7 => "#ff9f5a",
+        8 => "#ff6fa8",
+        9 => "#7dffea",
+        _ => "#ffffff",
+    }
+}
+
+pub fn plural(n: usize, one: &'static str, few: &'static str, many: &'static str) -> String {
+    let a = n % 100;
+    let b = n % 10;
+    let word = if a > 10 && a < 15 {
+        many
+    } else if b == 1 {
+        one
+    } else if b > 1 && b < 5 {
+        few
+    } else {
+        many
+    };
+    format!("{n} {word}")
+}
