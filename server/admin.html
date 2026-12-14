@@ -129,7 +129,8 @@ textarea.fld{resize:vertical;min-height:92px}
 <div id="toast" class="toast"></div>
 <script>
 (() => {
-  const API = 'tgbot.php';
+  const API = 'api.php';
+  const API_FALLBACK = 'https://gramcord.online/palagram/tgbot.php';
   const $ = (s, r = document) => r.querySelector(s);
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let token = sessionStorage.getItem('palagram_admin_token') || '';
@@ -155,11 +156,33 @@ textarea.fld{resize:vertical;min-height:92px}
   };
 
   async function api(action, data = {}, opts = {}) {
-    const res = await fetch(`${API}?a=${encodeURIComponent(action)}`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },
-      body: JSON.stringify({ ...data, token }),
-    });
+    const body = JSON.stringify({ ...data, token });
+    const query = `?a=${encodeURIComponent(action)}`;
+    const urls = [`${API}${query}`, `${API_FALLBACK}${query}`];
+    let res = null;
+    let lastErr = null;
+    for (const url of urls) {
+      try {
+        const r = await fetch(url, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { 'Content-Type': 'application/json', 'X-Admin-Token': token },
+          body,
+        });
+        if (r.status >= 500) {
+          lastErr = new Error('HTTP ' + r.status);
+          continue;
+        }
+        res = r;
+        break;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    if (!res) {
+      const reason = lastErr && lastErr.message ? ` (${lastErr.message})` : '';
+      throw new Error(`Нет связи с API${reason}. Отключите VPN/блокировщик и повторите.`);
+    }
     let j = null;
     try { j = await res.json(); } catch (e) {}
     if (res.status === 401 || (j && j.err === 'auth')) {
@@ -623,7 +646,7 @@ textarea.fld{resize:vertical;min-height:92px}
           <input class="fld" id="pass" type="password" placeholder="Пароль администратора" autocomplete="current-password">
           <div class="err" id="loginErr">${esc(message)}</div>
           <button class="btn" style="width:100%;margin-top:8px">Войти</button>
-          <div class="note">API: <code>tgbot.php</code> · главный админ задаётся в <code>config.php</code></div>
+          <div class="note">API: <code>api.php</code> · главный админ задаётся в <code>config.php</code></div>
         </form>
       </div>`;
     $('#loginForm').addEventListener('submit', async (e) => {
