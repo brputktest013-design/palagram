@@ -71,7 +71,8 @@ jobs:
           stats = call("admin_stats", {}, token)
           print("stats:", json.dumps(stats.get("stats", {}), ensure_ascii=False))
           print("mode:", stats.get("mode"))
-          print("events:", [str(e.get("x", ""))[:20] for e in stats.get("events", []) if isinstance(e, dict)])
+          events = call("admin_events", {}, token).get("events", [])
+          print("events:", [str(e.get("type", "")) for e in events if isinstance(e, dict)])
           user = call("admin_user", {"id": "33683023656"}, token)
           u = user.get("user", {})
           print("account:", json.dumps({
