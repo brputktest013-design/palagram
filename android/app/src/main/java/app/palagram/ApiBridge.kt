@@ -64,7 +64,8 @@ class ApiBridge(private val web: WebView) {
             val parsed = URL(url)
             parsed.protocol == "https" &&
                 parsed.host == "gramcord.online" &&
-                parsed.path == "/palagram/tgbot.php"
+                (parsed.path == "/palagram/tgbot.php" ||
+                    parsed.path == "/palagram/api.php")
         } catch (_: Exception) {
             false
         }

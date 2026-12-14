@@ -240,9 +240,13 @@ class MainActivity : AppCompatActivity() {
     delete pending[id];
     item.reject(new TypeError(message || 'NetworkError'));
   };
+  function isApiUrl(url) {
+    return url.indexOf('https://gramcord.online/palagram/tgbot.php') === 0 ||
+      url.indexOf('https://gramcord.online/palagram/api.php') === 0;
+  }
   window.fetch = function (input, init) {
     var url = typeof input === 'string' ? input : (input && input.url) || '';
-    if (url.indexOf('https://gramcord.online/palagram/tgbot.php') !== 0) {
+    if (!isApiUrl(url)) {
       return nativeFetch ? nativeFetch(input, init) : Promise.reject(new TypeError('fetch unavailable'));
     }
     var method = (init && init.method) || (input && input.method) || 'GET';
@@ -264,6 +268,10 @@ class MainActivity : AppCompatActivity() {
           return;
         }
         window.PalagramNative.request(url, method, body == null ? '' : String(body), id);
+      }).catch(function (error) {
+        // Если системный мост не смог, пробуем обычный fetch WebView.
+        if (nativeFetch) return nativeFetch(input, init);
+        throw error;
       });
     });
   };

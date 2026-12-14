@@ -110,16 +110,35 @@ pub(crate) fn query_param(key: &str) -> Option<String> {
         })
 }
 
+fn is_bundled_app() -> bool {
+    web_sys::window()
+        .and_then(|window| window.location().host().ok())
+        .map(|host| host == "appassets.androidplatform.net")
+        .unwrap_or(false)
+}
+
+/// В APK адрес API фиксирован: старое значение из localStorage могло
+/// остаться от тестовой сборки и ломать вход. Снаружи APK адрес можно
+/// переопределить для локальной разработки.
 fn api_base() -> String {
-    query_param("api")
-        .or_else(|| {
-            web_sys::window()
-                .and_then(|window| window.local_storage().ok().flatten())
-                .and_then(|storage| storage.get_item("palagram_api").ok().flatten())
-        })
-        .filter(|value| !value.trim().is_empty())
-        .map(|value| value.trim().to_string())
-        .unwrap_or_else(|| "https://gramcord.online/palagram/tgbot.php".into())
+    let candidate = query_param("api").or_else(|| {
+        web_sys::window()
+            .and_then(|window| window.local_storage().ok().flatten())
+            .and_then(|storage| storage.get_item("palagram_api").ok().flatten())
+    });
+    if let Some(value) = candidate {
+        let value = value.trim().trim_end_matches('/');
+        if is_bundled_app() {
+            if value == "https://gramcord.online/palagram/tgbot.php"
+                || value == "https://gramcord.online/palagram/api.php"
+            {
+                return value.to_string();
+            }
+        } else if value.starts_with("https://") {
+            return value.to_string();
+        }
+    }
+    "https://gramcord.online/palagram/tgbot.php".into()
 }
 
 fn api_endpoint(action: &str) -> String {
@@ -132,10 +151,9 @@ async fn api_call(action: &str, body: Value) -> Result<Value, String> {
     let request = Request::post(&api_endpoint(action))
         .json(&body)
         .map_err(|_| "Не удалось подготовить запрос".to_string())?;
-    let response = request
-        .send()
-        .await
-        .map_err(|_| "Сервер бота недоступен. Проверьте интернет и адрес API.".to_string())?;
+    let response = request.send().await.map_err(|error| {
+        format!("Сервер бота недоступен ({error}). Отключите VPN или смените сеть и повторите.")
+    })?;
     let status = response.status();
     let text = response
         .text()
@@ -151,7 +169,14 @@ fn api_error_text(value: &Value) -> String {
     let code = value.get("err").and_then(Value::as_str).unwrap_or("");
     match code {
         "not_found" => "Номер не найден. Откройте бота и получите номер.".into(),
-        "not_linked" => "Номер не привязан к Telegram. Отправьте боту /start.".into(),
+        "not_linked" => {
+            let bot = value.get("bot").and_then(Value::as_str).unwrap_or("");
+            if bot.is_empty() {
+                "Номер не привязан к Telegram. Отправьте боту /start.".into()
+            } else {
+                format!("Номер не привязан. Откройте @{bot} и отправьте /start.")
+            }
+        }
         "blocked" => "Аккаунт заблокирован администратором.".into(),
         "deleted" => "Аккаунт удалён. Восстановить его может администратор.".into(),
         "wait" => format!(
@@ -739,7 +764,8 @@ fn Login() -> impl IntoView {
     let error = RwSignal::new(String::new());
     let notice = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
-    let bot = RwSignal::new(String::new());
+    // Ссылка на бота должна работать даже если /info временно недоступен.
+    let bot = RwSignal::new("Isisisujesbot".to_string());
 
     Effect::new(move |_| {
         spawn_local(async move {
@@ -858,7 +884,14 @@ fn Login() -> impl IntoView {
                             style="flex:1;justify-content:center;text-decoration:none"
                             target="_blank"
                             rel="noopener"
-                            href=move || format!("https://t.me/{}", bot.get())
+                            href=move || {
+                                let digits = phone_digits(&number.get());
+                                if (8..=15).contains(&digits.chars().count()) {
+                                    format!("https://t.me/{}?start={digits}", bot.get())
+                                } else {
+                                    format!("https://t.me/{}", bot.get())
+                                }
+                            }
                         >
                             "Открыть бота"
                         </a>

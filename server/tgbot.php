@@ -504,6 +504,46 @@ function acc_by_any(string $value): ?array {
   }
   return acc_by_nick(ltrim($value, '@'));
 }
+/**
+ * Привязывает существующий аккаунт к Telegram-чату.
+ * Нужен для номеров, которые выдал админ: /start с payload или /link.
+ */
+function link_account(string $chat, string $value, array $from = []): array {
+  $value = trim($value);
+  if ($value === '') return ['err' => 'empty'];
+  $acc = acc_by_any($value);
+  if (!$acc) return ['err' => 'not_found'];
+  if (!empty($acc['deleted'])) return ['err' => 'deleted', 'account' => $acc];
+  if (!empty($acc['blocked'])) return ['err' => 'blocked', 'account' => $acc];
+  $num = (string)($acc['num'] ?? '');
+  if ($num === '') return ['err' => 'not_found'];
+  $current = acc_by_chat($chat);
+  if ($current && (string)($current['num'] ?? '') !== $num) {
+    return ['err' => 'chat_busy', 'account' => $acc];
+  }
+  $owner = (string)($acc['chat'] ?? '0');
+  if ($owner !== '' && $owner !== '0' && $owner !== $chat) {
+    return ['err' => 'linked_other', 'account' => $acc];
+  }
+  if ($owner !== '' && $owner === $chat) return ['ok' => true, 'account' => $acc, 'already' => true];
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); return ['err' => 'not_found']; }
+  $all[$num]['chat'] = $chat;
+  if (!empty($from['username'])) {
+    $all[$num]['username'] = ltrim((string)$from['username'], '@');
+  }
+  $all[$num]['seen'] = now();
+  save_accounts($all);
+  $codes = rd('codes', []);
+  if (is_array($codes)) { unset($codes[$num]); wr('codes', $codes); }
+  $updated = $all[$num];
+  unlock($h);
+  fb_sync_account($updated);
+  ev('link', $num, 'Telegram привязан');
+  return ['ok' => true, 'account' => $updated];
+}
+
 function country_id_by_num(string $num): string {
   foreach (countries() as $id => $c) {
     $cc = (string)$c['cc'];
@@ -817,6 +857,7 @@ function countryKeyboard(): array {
     if (count($row) === 2) { $rows[] = $row; $row = []; }
   }
   if ($row) $rows[] = $row;
+  $rows[] = [['text' => '🔗 У меня уже есть номер', 'callback_data' => 'link']];
   return ['inline_keyboard' => $rows];
 }
 
@@ -1003,7 +1044,7 @@ function bot_send(string $chat, string $text, ?array $kb = null): void {
   tg('sendMessage', $p);
 }
 
-function handle_start(string $chat, array $from): void {
+function handle_start(string $chat, array $from, string $payload = ''): void {
   $acc = acc_by_chat($chat);
   if ($acc && !empty($acc['blocked'])) {
     bot_send($chat, "🚫 Ваш аккаунт заблокирован.\nНомер: " . fmt_num((string)$acc['num']));
@@ -1011,6 +1052,26 @@ function handle_start(string $chat, array $from): void {
   }
   if ($acc && !empty($acc['deleted'])) {
     bot_send($chat, "🗑 Этот аккаунт удалён. Восстановить его может администратор.");
+    return;
+  }
+  if (!$acc && $payload !== '') {
+    $linked = link_account($chat, $payload, $from);
+    if (!empty($linked['ok'])) {
+      $acc = $linked['account'];
+      send_welcome($chat, $acc, "✅ Номер привязан к этому Telegram.\n\n");
+      return;
+    }
+    $reason = (string)($linked['err'] ?? '');
+    $messages = [
+      'not_found' => 'Номер не найден. Проверьте номер или выберите страну ниже.',
+      'linked_other' => 'Этот номер уже привязан к другому Telegram.',
+      'chat_busy' => 'Этот Telegram уже привязан к другому номеру.',
+      'deleted' => 'Этот аккаунт удалён. Восстановить его может администратор.',
+      'blocked' => 'Этот аккаунт заблокирован администратором.',
+      'empty' => 'Не указан номер для привязки.',
+    ];
+    bot_send($chat, $messages[$reason] ?? 'Не удалось привязать номер. Попробуйте ещё раз.');
+    ask_country($chat);
     return;
   }
   if (!$acc) {
@@ -1038,6 +1099,23 @@ function handle_message(array $m): void {
     $mode = (string)$state[$chat];
     unset($state[$chat]);
     wr('state', $state);
+    if ($mode === 'link') {
+      $linked = link_account($chat, $txt, $from);
+      if (!empty($linked['ok'])) {
+        send_welcome($chat, $linked['account'], "✅ Номер привязан к этому Telegram.\n\n");
+        return;
+      }
+      $reason = (string)($linked['err'] ?? '');
+      $messages = [
+        'not_found' => 'Номер не найден. Проверьте номер и отправьте его ещё раз.',
+        'linked_other' => 'Этот номер уже привязан к другому Telegram.',
+        'chat_busy' => 'Этот Telegram уже привязан к другому номеру.',
+        'deleted' => 'Этот аккаунт удалён. Восстановить его может администратор.',
+        'blocked' => 'Этот аккаунт заблокирован администратором.',
+      ];
+      bot_send($chat, $messages[$reason] ?? 'Не удалось привязать номер. Попробуйте ещё раз.');
+      return;
+    }
     if ($mode === 'nick') {
       $nick = ltrim($txt, '@');
       $acc = acc_by_chat($chat);
@@ -1065,8 +1143,34 @@ function handle_message(array $m): void {
     bot_send($chat, '🗑 Этот аккаунт удалён. Восстановить его может администратор.');
     return;
   }
-  if (preg_match('/^\/start(?:@\w+)?/u', $lower)) {
-    handle_start($chat, $from);
+  if (preg_match('/^\/start(?:@\w+)?(?:\s+(\S+))?/u', $lower, $mStart)) {
+    handle_start($chat, $from, isset($mStart[1]) ? trim((string)$mStart[1]) : '');
+    return;
+  }
+  if (preg_match('/^\/(?:link|привязать)(?:@\w+)?(?:\s+(\S+))?/u', $lower, $mLink)) {
+    $value = isset($mLink[1]) ? trim((string)$mLink[1]) : '';
+    if ($value === '') {
+      $state = rd('state', []);
+      if (!is_array($state)) $state = [];
+      $state[$chat] = 'link';
+      wr('state', $state);
+      bot_send($chat, 'Отправьте номер, который вам выдал администратор, одним сообщением. Например: 33683023656');
+      return;
+    }
+    $linked = link_account($chat, $value, $from);
+    if (!empty($linked['ok'])) {
+      send_welcome($chat, $linked['account'], "✅ Номер привязан к этому Telegram.\n\n");
+      return;
+    }
+    $reason = (string)($linked['err'] ?? '');
+    $messages = [
+      'not_found' => 'Номер не найден. Проверьте номер.',
+      'linked_other' => 'Этот номер уже привязан к другому Telegram.',
+      'chat_busy' => 'Этот Telegram уже привязан к другому номеру.',
+      'deleted' => 'Этот аккаунт удалён. Восстановить его может администратор.',
+      'blocked' => 'Этот аккаунт заблокирован администратором.',
+    ];
+    bot_send($chat, $messages[$reason] ?? 'Не удалось привязать номер.');
     return;
   }
   if ($lower === '/code' || $lower === 'получить код' || $lower === '🔑 получить код') {
@@ -1158,7 +1262,7 @@ function handle_message(array $m): void {
     return;
   }
   if ($lower === '/help' || $lower === 'помощь' || $lower === '❓ помощь') {
-    bot_send($chat, "🤖 Palagram Bot\n\n/start — получить номер и код\n/code — новый код входа\n/me — мой аккаунт и баланс\n/id — мой Palagram ID\n/nick ник — сменить ник\n/name имя — сменить имя\n/shop — номера и юзернеймы\n/buy_num номер — купить номер\n/buy_nick ник — купить юзернейм\n/balance — баланс\n/stop — отвязать Telegram\n\nЦена указана в граммах. Пополнить баланс может администратор по ID.", mainKeyboard());
+    bot_send($chat, "🤖 Palagram Bot\n\n/start — получить номер и код\n/code — новый код входа\n/me — мой аккаунт и баланс\n/id — мой Palagram ID\n/nick ник — сменить ник\n/name имя — сменить имя\n/shop — номера и юзернеймы\n/buy_num номер — купить номер\n/buy_nick ник — купить юзернейм\n/balance — баланс\n/link номер — привязать существующий номер\n/stop — отвязать Telegram\n\nЦена указана в граммах. Пополнить баланс может администратор по ID.", mainKeyboard());
     return;
   }
 
@@ -1236,6 +1340,15 @@ function handle_callback(array $cb): void {
     answer_cb($id, 'Отменено');
     return;
   }
+  if ($data === 'link') {
+    $state = rd('state', []);
+    if (!is_array($state)) $state = [];
+    $state[$chat] = 'link';
+    wr('state', $state);
+    bot_send($chat, 'Отправьте номер, который вам выдал администратор, одним сообщением. Например: 33683023656');
+    answer_cb($id);
+    return;
+  }
   if ($data === 'ccmenu') {
     $acc = acc_by_chat($chat);
     if (!$acc) { ask_country($chat); answer_cb($id); return; }
@@ -1282,7 +1395,7 @@ function handle_callback(array $cb): void {
     return;
   }
   if ($data === 'help') {
-    bot_send($chat, "🤖 Palagram Bot\n\n/start — номер и код\n/code — новый код\n/me — мой аккаунт\n/id — Palagram ID\n/nick ник — сменить ник\n/shop — магазин\n/balance — баланс\n/stop — отвязать Telegram", mainKeyboard());
+    bot_send($chat, "🤖 Palagram Bot\n\n/start — номер и код\n/code — новый код\n/me — мой аккаунт\n/id — Palagram ID\n/nick ник — сменить ник\n/shop — магазин\n/balance — баланс\n/link номер — привязать номер\n/stop — отвязать Telegram", mainKeyboard());
     answer_cb($id);
     return;
   }
@@ -1420,6 +1533,19 @@ $rawBody = PHP_SAPI === 'cli' ? '' : (string)file_get_contents('php://input');
 $in = json_decode($rawBody, true);
 if (!is_array($in)) $in = [];
 if (!empty($_POST)) $in = array_merge($in, $_POST);
+
+/* Диагностика входа: только action, IP и User-Agent, без номеров и кодов. */
+if (in_array($a, ['info', 'req', 'verify'], true)) {
+  $reqlog = rd('reqlog', []);
+  if (!is_array($reqlog)) $reqlog = [];
+  array_unshift($reqlog, [
+    't' => now(),
+    'a' => $a,
+    'ip' => (string)($_SERVER['REMOTE_ADDR'] ?? ''),
+    'ua' => substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 120),
+  ]);
+  wr('reqlog', array_slice($reqlog, 0, 40));
+}
 
 if ($a === 'hook') {
   $want = hash('sha256', 'hook|' . secret());
@@ -2305,6 +2431,10 @@ if ($a === 'admin_broadcast') {
 
 if ($a === 'admin_events') {
   out(['ok' => true, 'events' => array_slice(rd('events', []), 0, 100)]);
+}
+
+if ($a === 'admin_reqlog') {
+  out(['ok' => true, 'requests' => array_slice(rd('reqlog', []), 0, 40)]);
 }
 
 fail('unknown');

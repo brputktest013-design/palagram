@@ -73,6 +73,11 @@ jobs:
           print("mode:", stats.get("mode"))
           events = call("admin_events", {}, token).get("events", [])
           print("events:", [str(e.get("type", "")) for e in events if isinstance(e, dict)])
+          reqlog = call("admin_reqlog", {}, token).get("requests", [])
+          print("requests:", [
+              {"a": r.get("a"), "ua": str(r.get("ua", ""))[:60]}
+              for r in reqlog[:10] if isinstance(r, dict)
+          ])
           user = call("admin_user", {"id": "33683023656"}, token)
           u = user.get("user", {})
           print("account:", json.dumps({
