@@ -260,11 +260,23 @@ function fb_sync_account(array $acc): void {
   $nick = (string)($acc['nick'] ?? '');
   if ($nick === '') return;
   $pid = account_id($acc);
+  $vf = [];
+  if (!empty($acc['vf']) && is_array($acc['vf'])) {
+    foreach ($acc['vf'] as $id) {
+      if (is_string($id) && $id !== '') $vf[] = $id;
+    }
+  }
   $payload = json_encode([
     'pid' => $pid,
     'nick' => $nick,
     'num' => (string)($acc['num'] ?? ''),
+    'name' => (string)($acc['name'] ?? ''),
     'bal' => (int)($acc['bal'] ?? 0),
+    'deleted' => !empty($acc['deleted']),
+    'premium' => !empty($acc['premium']),
+    'rank' => (int)($acc['rank'] ?? 0),
+    'verified' => !empty($acc['verified']),
+    'vf' => array_values($vf),
     'updated' => now(),
   ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
   $url = $DATABASE . '/palagram/accounts/' . rawurlencode($pid) . '.json';
@@ -348,6 +360,58 @@ function lots_public(): array {
   usort($numbers, fn($a, $b) => strcmp($a['value'], $b['value']));
   usort($nicks, fn($a, $b) => strcmp($a['value'], $b['value']));
   return ['numbers' => $numbers, 'nicks' => $nicks];
+}
+/** Каталог динамических верификаций: значок создаётся в админке и живёт в Firebase. */
+function verifications(): array {
+  $v = rd('verifications', []);
+  return is_array($v) ? $v : [];
+}
+function save_verifications(array $v): void { wr('verifications', $v); }
+function verif_public(array $v, string $id = ''): array {
+  return [
+    'id' => $id !== '' ? $id : (string)($v['id'] ?? ''),
+    'name' => (string)($v['name'] ?? ''),
+    'icon' => (string)($v['icon'] ?? ''),
+    'color' => (string)($v['color'] ?? ''),
+    'live' => !empty($v['live']),
+    'ts' => (int)($v['ts'] ?? 0),
+  ];
+}
+function verifications_public(): array {
+  $out = [];
+  foreach (verifications() as $id => $v) {
+    if (is_array($v)) $out[] = verif_public($v, (string)$id);
+  }
+  usort($out, fn($a, $b) => ((int)$b['ts']) <=> ((int)$a['ts']));
+  return $out;
+}
+/** Зеркало каталога значков для приложения (sync каждые 4 секунды). */
+function fb_sync_verifications(): void {
+  global $DATABASE;
+  if ($DATABASE === '') return;
+  $catalog = verifications();
+  $payload = json_encode(empty($catalog) ? new stdClass() : $catalog, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  $url = $DATABASE . '/palagram/verifications.json';
+  if (function_exists('curl_init')) {
+    $h = curl_init($url);
+    curl_setopt_array($h, [
+      CURLOPT_CUSTOMREQUEST => 'PUT',
+      CURLOPT_POSTFIELDS => $payload,
+      CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => 3,
+      CURLOPT_CONNECTTIMEOUT => 2,
+    ]);
+    @curl_exec($h);
+    @curl_close($h);
+    return;
+  }
+  @file_get_contents($url, false, stream_context_create(['http' => [
+    'method' => 'PUT',
+    'header' => "Content-Type: application/json\r\n",
+    'content' => $payload,
+    'timeout' => 3,
+  ]]));
 }
 function account_id(array $acc): string {
   $pid = (string)($acc['pid'] ?? '');
@@ -850,6 +914,7 @@ function nick_lot_guard(string $chat, string $nick): bool {
 function bot_buy_number(string $chat, string $value): void {
   $acc = acc_by_chat($chat);
   if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
+  if (!empty($acc['deleted'])) { bot_send($chat, '🗑 Аккаунт удалён.'); return; }
   $value = (string)preg_replace('/\D+/', '', $value);
   $l = lots();
   $lot = $l['numbers'][$value] ?? null;
@@ -891,6 +956,7 @@ function bot_buy_number(string $chat, string $value): void {
 function bot_buy_nick(string $chat, string $value): void {
   $acc = acc_by_chat($chat);
   if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
+  if (!empty($acc['deleted'])) { bot_send($chat, '🗑 Аккаунт удалён.'); return; }
   $value = ltrim(trim($value), '@');
   if (!valid_nick($value)) { bot_send($chat, 'Ник: 3–20 символов, латиница, цифры и «_».'); return; }
   $l = lots();
@@ -943,6 +1009,10 @@ function handle_start(string $chat, array $from): void {
     bot_send($chat, "🚫 Ваш аккаунт заблокирован.\nНомер: " . fmt_num((string)$acc['num']));
     return;
   }
+  if ($acc && !empty($acc['deleted'])) {
+    bot_send($chat, "🗑 Этот аккаунт удалён. Восстановить его может администратор.");
+    return;
+  }
   if (!$acc) {
     ask_country($chat);
     return;
@@ -990,6 +1060,11 @@ function handle_message(array $m): void {
   }
 
   $lower = function_exists('mb_strtolower') ? mb_strtolower($txt) : strtolower($txt);
+  $linked = acc_by_chat($chat);
+  if ($linked && !empty($linked['deleted']) && !preg_match('/^\/start(?:@\w+)?/u', $lower)) {
+    bot_send($chat, '🗑 Этот аккаунт удалён. Восстановить его может администратор.');
+    return;
+  }
   if (preg_match('/^\/start(?:@\w+)?/u', $lower)) {
     handle_start($chat, $from);
     return;
@@ -1322,6 +1397,8 @@ function public_acc(array $a): array {
     'premium' => (bool)($a['premium'] ?? false),
     'rank' => (int)($a['rank'] ?? 0),
     'verified' => (bool)($a['verified'] ?? false),
+    'deleted' => !empty($a['deleted']),
+    'vf' => array_values(array_filter(is_array($a['vf'] ?? null) ? $a['vf'] : [], 'is_string')),
     'blocked' => (bool)($a['blocked'] ?? false),
     'note' => (string)($a['note'] ?? ''),
     'linked' => (string)($a['chat'] ?? '0') !== '0',
@@ -1454,6 +1531,9 @@ if ($a === 'account') {
       'premium' => (bool)($acc['premium'] ?? false),
       'rank' => (int)($acc['rank'] ?? 0),
       'verified' => (bool)($acc['verified'] ?? false),
+      'deleted' => !empty($acc['deleted']),
+      'vf' => array_values(array_filter(is_array($acc['vf'] ?? null) ? $acc['vf'] : [], 'is_string')),
+      'name' => (string)($acc['name'] ?? ''),
     ],
     'currency' => $CURRENCY,
   ]);
@@ -1466,6 +1546,7 @@ if ($a === 'req') {
   $bot = botName();
   if (!$acc) fail('not_found', ['bot' => $bot]);
   if (!empty($acc['blocked'])) fail('blocked', ['bot' => $bot]);
+  if (!empty($acc['deleted'])) fail('deleted', ['bot' => $bot]);
   if ((string)($acc['chat'] ?? '0') === '0') fail('not_linked', ['bot' => $bot]);
   quick_poll();
   $r = send_code_message($acc, false);
@@ -1483,6 +1564,7 @@ if ($a === 'verify') {
   $acc = acc_find($value);
   if (!$acc) fail('not_found', ['bot' => botName()]);
   if (!empty($acc['blocked'])) fail('blocked', ['bot' => botName()]);
+  if (!empty($acc['deleted'])) fail('deleted', ['bot' => botName()]);
   if ($code === '') fail('bad');
   $num = (string)$acc['num'];
   $v = verify_code($num, $code);
@@ -1662,10 +1744,12 @@ if ($a === 'admin_stats') {
   $blocked = 0;
   $premium = 0;
   $verified = 0;
+  $deleted = 0;
   $new = 0;
   foreach ($all as $acc) {
     if ((string)($acc['chat'] ?? '0') !== '0') $linked++;
     if (!empty($acc['blocked'])) $blocked++;
+    if (!empty($acc['deleted'])) $deleted++;
     if (!empty($acc['premium'])) $premium++;
     if (!empty($acc['verified'])) $verified++;
     if ((int)($acc['created'] ?? 0) > now() - 86400) $new++;
@@ -1682,6 +1766,7 @@ if ($a === 'admin_stats') {
       'blocked' => $blocked,
       'premium' => $premium,
       'verified' => $verified,
+      'deleted' => $deleted,
       'new24' => $new,
       'codes' => $active,
     ],
@@ -1771,6 +1856,7 @@ if ($a === 'admin_issue_user') {
 if ($a === 'admin_issue_number') {
   $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
   if (!$acc) fail('not_found');
+  if (!empty($acc['deleted'])) fail('deleted');
   $old = (string)$acc['num'];
   $h = lock();
   $all = accounts();
@@ -1822,6 +1908,7 @@ if ($a === 'admin_issue_number') {
 if ($a === 'admin_issue_nick') {
   $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
   if (!$acc) fail('not_found');
+  if (!empty($acc['deleted'])) fail('deleted');
   $nick = ltrim(trim((string)($in['nick'] ?? ($in['value'] ?? ''))), '@');
   if (!valid_nick($nick)) fail('nick');
   $old = (string)$acc['num'];
@@ -1851,6 +1938,7 @@ if ($a === 'admin_issue_nick') {
 if ($a === 'admin_balance') {
   $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
   if (!$acc) fail('not_found');
+  if (!empty($acc['deleted'])) fail('deleted');
   $num = (string)$acc['num'];
   $amount = (int)($in['amount'] ?? ($in['bal'] ?? 0));
   $mode = (string)($in['mode'] ?? 'add');
@@ -1953,6 +2041,7 @@ if ($a === 'admin_lot_delete') {
 if ($a === 'admin_lot_grant') {
   $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
   if (!$acc) fail('not_found');
+  if (!empty($acc['deleted'])) fail('deleted');
   $kind = (string)($in['kind'] ?? 'num');
   $kind = $kind === 'nick' ? 'nick' : 'num';
   $value = $kind === 'nick'
@@ -2014,6 +2103,69 @@ if ($a === 'admin_lot_grant') {
   out(['ok' => true, 'user' => admin_acc($updated), 'lots' => lots_public(), 'currency' => $CURRENCY]);
 }
 
+if ($a === 'admin_verifications') {
+  out(['ok' => true, 'verifications' => verifications_public()]);
+}
+
+if ($a === 'admin_verif_save') {
+  $id = trim((string)($in['id'] ?? ''));
+  $name = trim((string)($in['name'] ?? ''));
+  $icon = trim((string)($in['icon'] ?? ''));
+  $color = trim((string)($in['color'] ?? ''));
+  if (mb_strlen($name) < 1 || mb_strlen($name) > 40) fail('verif_name');
+  if (mb_strlen($icon) > 16) $icon = mb_substr($icon, 0, 16);
+  if ($color !== '' && !preg_match('/^#[0-9a-fA-F]{3,8}$/', $color)) fail('verif_color');
+  $catalog = verifications();
+  if ($id === '') {
+    $base = preg_replace('/[^a-z0-9]+/', '_', strtolower($name));
+    $base = trim((string)$base, '_');
+    if ($base === '') $base = 'badge';
+    $id = 'v_' . substr($base, 0, 18) . '_' . substr(bin2hex(random_bytes(3)), 0, 6);
+  } elseif (!preg_match('/^[a-zA-Z0-9_-]{1,48}$/', $id)) {
+    fail('verif_id');
+  }
+  $catalog[$id] = [
+    'id' => $id,
+    'name' => $name,
+    'icon' => $icon !== '' ? $icon : '✓',
+    'color' => $color !== '' ? $color : '#4db8ff',
+    'live' => isset($in['live']) ? (bool)$in['live'] : true,
+    'ts' => (int)($catalog[$id]['ts'] ?? now()),
+    'updated' => now(),
+  ];
+  save_verifications($catalog);
+  fb_sync_verifications();
+  ev('verif_save', '', 'значок: ' . $name . ' (' . $id . ')');
+  out(['ok' => true, 'verification' => verif_public($catalog[$id], $id), 'verifications' => verifications_public()]);
+}
+
+if ($a === 'admin_verif_delete') {
+  $id = trim((string)($in['id'] ?? ''));
+  $catalog = verifications();
+  if ($id === '' || !isset($catalog[$id])) fail('not_found');
+  $name = (string)($catalog[$id]['name'] ?? '');
+  unset($catalog[$id]);
+  save_verifications($catalog);
+  $h = lock();
+  $all = accounts();
+  $changed = [];
+  foreach ($all as $num => $acc) {
+    if (!empty($acc['vf']) && is_array($acc['vf'])) {
+      $next = array_values(array_filter($acc['vf'], fn($x) => (string)$x !== $id));
+      if (count($next) !== count($acc['vf'])) {
+        $all[$num]['vf'] = $next;
+        $changed[] = $all[$num];
+      }
+    }
+  }
+  if ($changed) save_accounts($all);
+  unlock($h);
+  foreach ($changed as $acc) fb_sync_account($acc);
+  fb_sync_verifications();
+  ev('verif_delete', '', 'удалён значок: ' . $name);
+  out(['ok' => true, 'verifications' => verifications_public()]);
+}
+
 if ($a === 'admin_update') {
   $num = (string)($in['num'] ?? '');
   $h = lock();
@@ -2040,6 +2192,27 @@ if ($a === 'admin_update') {
   if (isset($in['note'])) $all[$num]['note'] = mb_substr(trim((string)$in['note']), 0, 200);
   foreach (['premium', 'verified', 'blocked'] as $f) {
     if (isset($in[$f])) $all[$num][$f] = (bool)$in[$f];
+  }
+  if (isset($in['vf'])) {
+    $catalog = verifications();
+    $list = [];
+    foreach ((is_array($in['vf']) ? $in['vf'] : []) as $id) {
+      $id = (string)$id;
+      if ($id !== '' && isset($catalog[$id]) && !in_array($id, $list, true)) $list[] = $id;
+    }
+    $all[$num]['vf'] = $list;
+  }
+  if (isset($in['deleted'])) {
+    $all[$num]['deleted'] = (bool)$in['deleted'];
+    if (!empty($all[$num]['deleted'])) {
+      $all[$num]['deleted_at'] = now();
+      $all[$num]['verified'] = false;
+      $all[$num]['premium'] = false;
+      $all[$num]['rank'] = 0;
+      $all[$num]['vf'] = [];
+    } else {
+      unset($all[$num]['deleted_at']);
+    }
   }
   if (!empty($all[$num]['blocked'])) {
     $codes = rd('codes', []);
@@ -2070,6 +2243,7 @@ if ($a === 'admin_reset') {
 if ($a === 'admin_send_code') {
   $acc = acc_by_num((string)($in['num'] ?? ''));
   if (!$acc) fail('not_found');
+  if (!empty($acc['deleted'])) fail('deleted');
   if ((string)($acc['chat'] ?? '0') === '0') fail('not_linked');
   $r = send_code_message($acc, true);
   if (!$r['ok']) fail('wait', ['wait' => (int)($r['wait'] ?? 10)]);
@@ -2082,16 +2256,36 @@ if ($a === 'admin_delete') {
   $h = lock();
   $all = accounts();
   if (!isset($all[$num])) { unlock($h); fail('not_found'); }
-  $old = $all[$num];
-  unset($all[$num]);
+  $all[$num]['deleted'] = true;
+  $all[$num]['deleted_at'] = now();
+  $all[$num]['verified'] = false;
+  $all[$num]['premium'] = false;
+  $all[$num]['rank'] = 0;
+  $all[$num]['vf'] = [];
   save_accounts($all);
   $codes = rd('codes', []);
   unset($codes[$num]);
   wr('codes', $codes);
+  $updated = $all[$num];
   unlock($h);
-  ev('admin_delete', $num, 'удалён @' . $old['nick']);
-  fb_delete_account(account_id($old));
-  out(['ok' => true]);
+  ev('admin_delete', $num, 'удалён @' . $updated['nick'] . ' · ID ' . account_id($updated));
+  fb_sync_account($updated);
+  out(['ok' => true, 'user' => admin_acc($updated)]);
+}
+
+if ($a === 'admin_restore') {
+  $num = (string)($in['num'] ?? '');
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('not_found'); }
+  $all[$num]['deleted'] = false;
+  unset($all[$num]['deleted_at']);
+  save_accounts($all);
+  $updated = $all[$num];
+  unlock($h);
+  ev('admin_restore', $num, 'восстановлен @' . $updated['nick']);
+  fb_sync_account($updated);
+  out(['ok' => true, 'user' => admin_acc($updated)]);
 }
 
 if ($a === 'admin_broadcast') {

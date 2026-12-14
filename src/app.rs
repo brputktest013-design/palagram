@@ -4,6 +4,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Value};
 use std::cell::Cell;
+use std::collections::HashMap;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlDivElement;
@@ -152,6 +153,7 @@ fn api_error_text(value: &Value) -> String {
         "not_found" => "Номер не найден. Откройте бота и получите номер.".into(),
         "not_linked" => "Номер не привязан к Telegram. Отправьте боту /start.".into(),
         "blocked" => "Аккаунт заблокирован администратором.".into(),
+        "deleted" => "Аккаунт удалён. Восстановить его может администратор.".into(),
         "wait" => format!(
             "Код уже отправлен. Повторите через {} сек.",
             value.get("wait").and_then(Value::as_u64).unwrap_or(10)
@@ -208,6 +210,21 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         .get("verified")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let deleted = account
+        .get("deleted")
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let vf: Vec<String> = account
+        .get("vf")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     let created = account
         .get("created")
         .and_then(Value::as_f64)
@@ -232,21 +249,33 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
             seen: now_ms(),
             ..Default::default()
         });
-        user.dn = display.clone();
+        user.dn = if deleted {
+            DELETED_NAME.into()
+        } else {
+            display.clone()
+        };
+        user.del = deleted;
         if user.h.is_empty() {
             user.h = code_hash(&nick, &secret);
         }
         if user.hue == 0 {
             user.hue = hue(&nick);
         }
-        user.rank = if owner { 10 } else { rank };
-        user.ver = verified || owner;
-        user.prem = premium || owner;
+        user.rank = if deleted {
+            0
+        } else if owner {
+            10
+        } else {
+            rank
+        };
+        user.ver = !deleted && (verified || owner);
+        user.prem = !deleted && (premium || owner);
+        user.vf = if deleted { Vec::new() } else { vf.clone() };
         user.bal = balance;
         if !pid.is_empty() {
             user.pid = pid.clone();
         }
-        if owner && user.bio.is_empty() {
+        if owner && !deleted && user.bio.is_empty() {
             user.bio = "Создатель Palagram. Пишу на Rust и делаю интерфейсы.".into();
         }
         user.seen = now_ms();
@@ -440,7 +469,7 @@ fn bot_reply(ctx: Ctx, me: String, text: String) {
 }
 
 fn is_online(user: &User) -> bool {
-    now_ms() - user.seen < 120_000.0
+    !user.del && now_ms() - user.seen < 120_000.0
 }
 
 fn profile_id(name: &str) -> String {
@@ -474,11 +503,45 @@ fn gift_art(img: &str, emoji: &str, class: &str) -> AnyView {
     }
 }
 
-fn user_marks(user: Option<&User>, full: bool) -> AnyView {
+fn user_marks(user: Option<&User>, full: bool, catalog: &HashMap<String, Verification>) -> AnyView {
     let mut marks: Vec<AnyView> = Vec::new();
     if let Some(user) = user {
+        if user.del {
+            return ().into_any();
+        }
         if user.ver {
             marks.push(view! { <span class="vbadge" title="Верифицирован">"✓"</span> }.into_any());
+        }
+        for id in &user.vf {
+            let Some(verification) = catalog.get(id) else {
+                continue;
+            };
+            if !verification.live {
+                continue;
+            }
+            let color = if verification.color.trim().is_empty() {
+                "#4db8ff".to_string()
+            } else {
+                verification.color.trim().to_string()
+            };
+            let glyph = if verification.icon.trim().is_empty() {
+                "✓".to_string()
+            } else {
+                verification.icon.trim().to_string()
+            };
+            let title = if verification.name.trim().is_empty() {
+                "Верификация".to_string()
+            } else {
+                verification.name.trim().to_string()
+            };
+            marks.push(
+                view! {
+                    <span class="vbadge dyn" style=format!("--c:{color}") title=title>
+                        {glyph}
+                    </span>
+                }
+                .into_any(),
+            );
         }
         if user.prem {
             marks.push(view! { <span class="pbadge" title="Premium">"★"</span> }.into_any());
@@ -563,14 +626,43 @@ pub fn app_root() -> impl IntoView {
                         .and_then(Value::as_str)
                         .unwrap_or("")
                         .to_string();
+                    let deleted = account
+                        .get("deleted")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    let vf: Vec<String> = account
+                        .get("vf")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
                     state.update(|s| {
                         if let Some(user) = s.users.get_mut(&nick) {
                             user.bal = bal;
                             if !pid.is_empty() {
                                 user.pid = pid;
                             }
+                            user.del = deleted;
+                            if deleted {
+                                user.dn = DELETED_NAME.into();
+                                user.rank = 0;
+                                user.ver = false;
+                                user.prem = false;
+                                user.vf.clear();
+                            } else {
+                                user.vf = vf;
+                            }
                         }
                     });
+                    if deleted {
+                        show_toast(ctx, "Аккаунт удалён администратором");
+                        me.set(None);
+                    }
                 }
             }
         });
@@ -874,6 +966,7 @@ fn Ava(
             .or_else(|| group.map(|g| g.hue))
             .unwrap_or_else(|| hue(&name_for_state));
         let rank = user.map(|u| u.rank).unwrap_or(0);
+        let deleted = user.is_some_and(|u| u.del);
         let initial = if label.is_empty() {
             s.display(&name_for_state)
                 .chars()
@@ -884,13 +977,22 @@ fn Ava(
         } else {
             label
         };
-        (h, rank, initial)
+        (h, rank, initial, deleted)
     });
-    let (h, rank, initial) = info;
+    let (h, rank, initial, deleted) = info;
+    if deleted {
+        return view! {
+            <i class="av del" style=avatar_style(h, 0, size)>
+                {icon("user", (size as f32 * 0.55) as u32, true)}
+            </i>
+        }
+        .into_any();
+    }
     let class = if rank > 0 { "av rg" } else { "av" };
     view! {
         <i class=class style=avatar_style(h, rank, size)>{initial}</i>
     }
+    .into_any()
 }
 
 fn name_style(user: Option<&User>) -> String {
@@ -950,14 +1052,16 @@ fn UserName(name: String, #[prop(default = false)] full: bool) -> impl IntoView 
     view! {
         <span class="uname">
             {move || {
-                let display = ctx.state.with(|s| s.display(&n1));
-                let user = ctx.state.with(|s| s.users.get(&n1).cloned());
-                let style = name_style(user.as_ref());
-                view! {
-                    <b class="nm-txt">{styled_name(&display, &style)}</b>
-                    {user_marks(user.as_ref(), full)}
-                }
-                .into_any()
+                ctx.state.with(|s| {
+                    let display = s.display(&n1);
+                    let user = s.users.get(&n1);
+                    let style = name_style(user);
+                    view! {
+                        <b class="nm-txt">{styled_name(&display, &style)}</b>
+                        {user_marks(user, full, &s.verifications)}
+                    }
+                    .into_any()
+                })
             }}
         </span>
     }
@@ -3314,10 +3418,35 @@ fn ProfileModal(name: String) -> impl IntoView {
         .state
         .with(|s| s.users.get(&me).is_some_and(|u| u.blk.contains(&name)));
     let online = is_online(&user);
+    let deleted = user.del;
+    let name_for_gifts = name.clone();
+    let verifications: Vec<Verification> = ctx.state.with(|s| {
+        user.vf
+            .iter()
+            .filter_map(|id| s.verifications.get(id).cloned())
+            .filter(|verification| verification.live)
+            .collect()
+    });
+    let gifts: Vec<GiftClaim> = ctx.state.with(|s| {
+        s.gift_claims
+            .get(&name_for_gifts)
+            .cloned()
+            .unwrap_or_default()
+    });
+    let gifts_count = gifts.len();
 
     view! {
         <div>
-            <div class=if user.prem { "cov pm" } else { "cov" } style=format!("--h:{}", user.hue)>
+            <div
+                class=if deleted {
+                    "cov del"
+                } else if user.prem {
+                    "cov pm"
+                } else {
+                    "cov"
+                }
+                style=format!("--h:{}", user.hue)
+            >
                 <i class="orb o1"></i>
                 <i class="orb o2"></i>
                 <i class="orb o3"></i>
@@ -3325,16 +3454,20 @@ fn ProfileModal(name: String) -> impl IntoView {
                 <i class="fade"></i>
                 <button
                     class="ib"
-                    aria-label=if own { "Изменить" } else { "Закрыть" }
+                    aria-label=if own && !deleted { "Изменить" } else { "Закрыть" }
                     on:click=move |_| {
-                        if own {
+                        if own && !deleted {
                             ctx.modal.set(Some(Modal::EditProfile));
                         } else {
                             ctx.modal.set(None);
                         }
                     }
                 >
-                    {if own { icon("pencil", 18, false) } else { icon("x", 18, false) }}
+                    {if own && !deleted {
+                        icon("pencil", 18, false)
+                    } else {
+                        icon("x", 18, false)
+                    }}
                 </button>
             </div>
             <div class="pav">
@@ -3348,8 +3481,10 @@ fn ProfileModal(name: String) -> impl IntoView {
             <div class="in">
                 <h1 class="pname"><UserName name=name.clone() full=true/></h1>
                 <div class="pills">
-                    <span class=if online { "pill on" } else { "pill" }>
-                        {if online {
+                    <span class=if deleted { "pill bn" } else if online { "pill on" } else { "pill" }>
+                        {if deleted {
+                            "аккаунт удалён"
+                        } else if online {
                             "в сети"
                         } else if user.bot {
                             "бот"
@@ -3362,10 +3497,16 @@ fn ProfileModal(name: String) -> impl IntoView {
                     } else {
                         ().into_any()
                     }}
-
                 </div>
                 <div class="pacts">
-                    {if own {
+                    {if deleted {
+                        view! {
+                            <span class="mut2">
+                                "Аккаунт удалён. Подарки и ID сохранены."
+                            </span>
+                        }
+                        .into_any()
+                    } else if own {
                         view! {
                             <>
                                 <button
@@ -3464,22 +3605,29 @@ fn ProfileModal(name: String) -> impl IntoView {
                     }}
                 </div>
                 <div class="card">
-                    <div class="irow">
-                        <div>
-                            <b>"@"{handle.clone()}</b>
-                            <span class="mut2">"Имя пользователя"</span>
-                        </div>
-                        <button
-                            class="ib sm"
-                            aria-label="Копировать"
-                            on:click=move |_| {
-                                copy_text(&format!("@{handle}"));
-                                show_toast(ctx, "Ник скопирован");
-                            }
-                        >
-                            {icon("copy", 15, false)}
-                        </button>
-                    </div>
+                    {if !deleted {
+                        view! {
+                            <div class="irow">
+                                <div>
+                                    <b>"@"{handle.clone()}</b>
+                                    <span class="mut2">"Имя пользователя"</span>
+                                </div>
+                                <button
+                                    class="ib sm"
+                                    aria-label="Копировать"
+                                    on:click=move |_| {
+                                        copy_text(&format!("@{handle}"));
+                                        show_toast(ctx, "Ник скопирован");
+                                    }
+                                >
+                                    {icon("copy", 15, false)}
+                                </button>
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        ().into_any()
+                    }}
                     <div class="irow">
                         <div><b>{id.clone()}</b><span class="mut2">"Идентификатор (ID)"</span></div>
                         <button
@@ -3493,7 +3641,7 @@ fn ProfileModal(name: String) -> impl IntoView {
                             {icon("copy", 15, false)}
                         </button>
                     </div>
-                    {if !user.bio.is_empty() {
+                    {if !deleted && !user.bio.is_empty() {
                         view! {
                             <div class="irow">
                                 <div><b>{user.bio.clone()}</b><span class="mut2">"О себе"</span></div>
@@ -3517,17 +3665,31 @@ fn ProfileModal(name: String) -> impl IntoView {
                     } else {
                         ().into_any()
                     }}
-                    <div class="irow">
-                        <div><b>{icon("cal", 16, false)} " В Palagram с " {created}</b></div>
-                    </div>
+                    {if !deleted {
+                        view! {
+                            <div class="irow">
+                                <div><b>{icon("cal", 16, false)} " В Palagram с " {created}</b></div>
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        ().into_any()
+                    }}
                 </div>
-                <div class="st4">
-                    <span class="stt"><b>{followers}</b>"подписчиков"</span>
-                    <span class="stt"><b>{user.fol.len()}</b>"подписок"</span>
-                    <span class="stt"><b>{posts}</b>"постов"</span>
-                    <span class="stt"><b>{user.views}</b>"просмотров"</span>
-                </div>
-                <div class="card">
+                {if !deleted {
+                    view! {
+                        <div class="st4">
+                            <span class="stt"><b>{followers}</b>"подписчиков"</span>
+                            <span class="stt"><b>{user.fol.len()}</b>"подписок"</span>
+                            <span class="stt"><b>{posts}</b>"постов"</span>
+                            <span class="stt"><b>{user.views}</b>"просмотров"</span>
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    ().into_any()
+                }}
+                <div class=if deleted { "card hidden" } else { "card" }>
                     <div class="cap2">"Значки"</div>
                     <div class="bdgs">
                         {if user.rank > 0 {
@@ -3563,12 +3725,69 @@ fn ProfileModal(name: String) -> impl IntoView {
                         } else {
                             ().into_any()
                         }}
-                        {if user.rank == 0 && !user.ver && !user.prem {
+                        {verifications
+                            .iter()
+                            .map(|verification| {
+                                let color = if verification.color.trim().is_empty() {
+                                    "#4db8ff".to_string()
+                                } else {
+                                    verification.color.trim().to_string()
+                                };
+                                let glyph = if verification.icon.trim().is_empty() {
+                                    "✓".to_string()
+                                } else {
+                                    verification.icon.trim().to_string()
+                                };
+                                let title = if verification.name.trim().is_empty() {
+                                    "Верификация".to_string()
+                                } else {
+                                    verification.name.trim().to_string()
+                                };
+                                view! {
+                                    <div class="bi" data-tilt="1">
+                                        <i class="hx" style=format!("--c:{color}")>{glyph}</i>
+                                        <span>{title}</span>
+                                    </div>
+                                }
+                            })
+                            .collect_view()}
+                        {if !deleted && user.rank == 0 && !user.ver && !user.prem && verifications.is_empty() {
                             view! { <span class="mut2">"Пока нет значков"</span> }.into_any()
                         } else {
                             ().into_any()
                         }}
                     </div>
+                </div>
+                <div class="card" style="margin-top:14px">
+                    <div class="cap2">
+                        "Подарки "
+                        <span class="mut2">{gifts_count}</span>
+                    </div>
+                    {if gifts.is_empty() {
+                        view! {
+                            <div class="gft-empty">
+                                "Подарков пока нет."
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        view! {
+                            <div class="gft-row">
+                                {gifts
+                                    .iter()
+                                    .map(|gift| {
+                                        view! {
+                                            <div class="gft-mini" title=gift.n.clone()>
+                                                {gift_art(&gift.img, &gift.e, "gft-art")}
+                                                <span>{gift.n.clone()}</span>
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </div>
+                        }
+                        .into_any()
+                    }}
                 </div>
                 <div style="height:18px"></div>
             </div>

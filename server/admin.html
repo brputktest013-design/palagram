@@ -121,6 +121,11 @@ textarea.fld{resize:vertical;min-height:92px}
 .toast{position:fixed;left:50%;bottom:26px;z-index:99;transform:translate(-50%,20px);opacity:0;padding:12px 18px;border-radius:14px;background:rgba(30,28,38,.96);border:1px solid var(--line);font-size:13px;transition:.25s;pointer-events:none;max-width:90vw;text-align:center}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .loading{opacity:.5;pointer-events:none}
+.vhx{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:999px;background:var(--c,#4db8ff);color:#fff;font-style:normal;font-size:11px;font-weight:800;vertical-align:middle;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
+.vchk{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:12px;background:rgba(255,255,255,.055);font-size:12px;font-weight:600}
+.vchk .vhx{width:18px;height:18px;font-size:9px}
+.vchk input{accent-color:#b98cff;margin:0}
+.avatar.del{background:linear-gradient(150deg,#4a4a4e,#26262a);color:#9a9aa0}
 </style>
 <script src="lottie.min.js"></script>
 </head>
@@ -145,6 +150,8 @@ textarea.fld{resize:vertical;min-height:92px}
   let current = null, currentCode = null;
   let events = [];
   let lotsState = { numbers: [], nicks: [] };
+  let verifState = [];
+  let verifLoaded = false;
   let currency = 'граммы';
 
   const toast = (text) => {
@@ -222,6 +229,10 @@ textarea.fld{resize:vertical;min-height:92px}
       upload_type: 'Нужна картинка WebP, PNG или JPEG',
       upload_size: 'Картинка больше 1,5 МБ',
       upload_write: 'Сервер не смог сохранить картинку',
+      deleted: 'Аккаунт удалён',
+      verif_name: 'Название значка: от 1 до 40 символов',
+      verif_color: 'Цвет: HEX, например #4db8ff',
+      verif_id: 'Некорректный ID значка',
       unknown: 'Неизвестное действие',
     };
     return map[j.err] || j.err || 'Ошибка';
@@ -298,6 +309,104 @@ textarea.fld{resize:vertical;min-height:92px}
     }
     const dl = $('#giftUsers');
     if (dl) dl.innerHTML = giftState.users.map(u => `<option value="${esc(u)}"></option>`).join('');
+  }
+
+  /* ---------------- динамические верификации ---------------- */
+
+  const verifs = () => Array.isArray(verifState) ? verifState : [];
+
+  async function loadVerifications() {
+    const list = $('#verifList');
+    if (list) list.innerHTML = '<div class="empty">Загрузка…</div>';
+    try {
+      const j = await api('admin_verifications');
+      verifState = j.verifications || [];
+      verifLoaded = true;
+      renderVerifications();
+    } catch (e) {
+      if (list) list.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderVerifications() {
+    const list = $('#verifList');
+    if (!list) return;
+    list.innerHTML = verifs().map(v => `<div class="lot">
+      <span class="lv"><i class="vhx" style="--c:${esc(v.color || '#4db8ff')}">${esc(v.icon || '✓')}</i> ${esc(v.name)}
+        <div class="lb2">${esc(v.id)} · ${v.live ? 'виден в Palagram' : 'скрыт'}</div>
+      </span>
+      <button class="btn ghost sm" data-vlive="${esc(v.id)}">${v.live ? 'Скрыть' : 'Выложить'}</button>
+      <button class="btn ghost sm" data-vedit="${esc(v.id)}">Изменить</button>
+      <button class="btn dg sm" data-vdel="${esc(v.id)}">✕</button>
+    </div>`).join('') || '<div class="empty">Значков пока нет. Создайте первый — он сразу появится в Palagram.</div>';
+    list.querySelectorAll('[data-vlive]').forEach(b => b.onclick = () => toggleVerification(b.dataset.vlive));
+    list.querySelectorAll('[data-vedit]').forEach(b => b.onclick = () => editVerification(b.dataset.vedit));
+    list.querySelectorAll('[data-vdel]').forEach(b => b.onclick = () => deleteVerification(b.dataset.vdel));
+  }
+
+  async function addVerification() {
+    const name = ($('#verifName').value || '').trim();
+    if (!name) return toast('Введите название значка');
+    const payload = {
+      name,
+      icon: ($('#verifIcon').value || '').trim() || '✓',
+      color: $('#verifColor').value || '#4db8ff',
+      live: true,
+    };
+    try {
+      const j = await api('admin_verif_save', payload);
+      verifState = j.verifications || verifState;
+      renderVerifications();
+      $('#verifName').value = '';
+      toast('Значок создан — появится в Palagram');
+    } catch (e) { toast(e.message); }
+  }
+
+  async function toggleVerification(id) {
+    const v = verifs().find(x => x.id === id);
+    if (!v) return;
+    try {
+      const j = await api('admin_verif_save', { id, name: v.name, icon: v.icon, color: v.color, live: !v.live });
+      verifState = j.verifications || verifState;
+      renderVerifications();
+      toast(v.live ? 'Значок скрыт' : 'Значок выложен');
+    } catch (e) { toast(e.message); }
+  }
+
+  async function editVerification(id) {
+    const v = verifs().find(x => x.id === id);
+    if (!v) return;
+    const name = prompt('Название значка', v.name);
+    if (name === null) return;
+    const icon = prompt('Эмодзи или символ', v.icon || '✓');
+    if (icon === null) return;
+    const color = prompt('Цвет в HEX', v.color || '#4db8ff');
+    if (color === null) return;
+    try {
+      const j = await api('admin_verif_save', {
+        id,
+        name: name.trim() || v.name,
+        icon: icon.trim() || '✓',
+        color: color.trim() || '#4db8ff',
+        live: v.live,
+      });
+      verifState = j.verifications || verifState;
+      renderVerifications();
+      toast('Значок обновлён');
+    } catch (e) { toast(e.message); }
+  }
+
+  async function deleteVerification(id) {
+    const v = verifs().find(x => x.id === id);
+    if (!v) return;
+    if (!confirm(`Удалить значок «${v.name}»? Он исчезнет у всех аккаунтов.`)) return;
+    try {
+      const j = await api('admin_verif_delete', { id });
+      verifState = j.verifications || [];
+      renderVerifications();
+      toast('Значок удалён');
+      await loadUsers();
+    } catch (e) { toast(e.message); }
   }
 
   async function addGift() {
@@ -763,6 +872,17 @@ textarea.fld{resize:vertical;min-height:92px}
               </div>
             </div>
             <div class="card glass" style="margin-top:14px">
+              <h2>Верификации</h2>
+              <div class="sub">Значок создаётся здесь и сразу появляется в Palagram — без пересборки приложения. Выдача — в карточке аккаунта.</div>
+              <div class="row" style="margin-bottom:10px">
+                <input class="fld" id="verifIcon" maxlength="8" value="✓" style="width:58px;text-align:center;padding:10px">
+                <input class="fld" id="verifName" placeholder="Название, например «Проверенный»" maxlength="40" style="flex:1;min-width:150px;padding:10px">
+                <input class="fld" id="verifColor" type="color" value="#4db8ff" style="width:54px;padding:4px;height:42px">
+                <button class="btn sm" id="verifAdd">Создать</button>
+              </div>
+              <div class="lots" id="verifList"><div class="empty">Загрузка…</div></div>
+            </div>
+            <div class="card glass" style="margin-top:14px">
               <h2>Номера и юзернеймы</h2>
               <div class="sub">Лоты для магазина. Цена — в граммах. Выдача привязывается к аккаунту по Palagram ID или Telegram ID; выданный лот исчезает из продажи.</div>
               <div class="row" style="margin-bottom:8px">
@@ -822,6 +942,7 @@ textarea.fld{resize:vertical;min-height:92px}
     };
     $('#newUserCreate').onclick = createIssuedUser;
     $('#lotAdd').onclick = addLot;
+    $('#verifAdd').onclick = addVerification;
     $('#searchForm').onsubmit = (e) => { e.preventDefault(); query = $('#q').value.trim(); page = 1; loadUsers(); };
     $('#prev').onclick = () => { if (page > 1) { page--; loadUsers(); } };
     $('#next').onclick = () => { if (page < pages) { page++; loadUsers(); } };
@@ -855,7 +976,7 @@ textarea.fld{resize:vertical;min-height:92px}
   async function loadAll(showToast = false) {
     if (!token) return loginView();
     if (!$('#stats')) shell();
-    await Promise.allSettled([loadStats(), loadUsers(), loadEvents(), loadGifts(), loadAdmins(), loadLots()]);
+    await Promise.allSettled([loadStats(), loadUsers(), loadEvents(), loadGifts(), loadAdmins(), loadLots(), loadVerifications()]);
     if (showToast) toast('Обновлено');
   }
 
@@ -886,7 +1007,8 @@ textarea.fld{resize:vertical;min-height:92px}
     const el = $('#stats'); if (!el || !stats) return;
     const items = [
       ['Аккаунты', stats.accounts, 'hl'], ['Привязаны', stats.linked], ['Новые за 24ч', stats.new24],
-      ['Коды', stats.codes], ['Premium', stats.premium], ['Верифицированы', stats.verified], ['Блокировки', stats.blocked],
+      ['Коды', stats.codes], ['Premium', stats.premium], ['Верифицированы', stats.verified],
+      ['Удалены', stats.deleted], ['Блокировки', stats.blocked],
     ];
     el.innerHTML = items.map(([label, value, cls]) => `<div class="stat glass ${cls || ''}"><b>${value ?? 0}</b><span>${label}</span></div>`).join('');
   }
@@ -921,20 +1043,27 @@ textarea.fld{resize:vertical;min-height:92px}
     } else {
       el.innerHTML = users.map(u => {
         const hue = [...u.num].reduce((a, c) => a + c.charCodeAt(0), 0) % 360;
-        const dot = u.blocked ? 'dg' : (u.linked ? '' : 'off');
+        const isDeleted = !!u.deleted;
+        const name = isDeleted ? 'Удалённый аккаунт' : (u.name || u.nick);
+        const initial = isDeleted ? '👤' : (name || '?').slice(0, 1).toUpperCase();
+        const dot = isDeleted ? 'off' : (u.blocked ? 'dg' : (u.linked ? '' : 'off'));
         const badges = [
+          isDeleted ? '<span class="pill bn">удалён</span>' : '',
           u.premium ? '<span class="pill pm">★</span>' : '',
           u.verified ? '<span class="pill vf">✓</span>' : '',
           u.blocked ? '<span class="pill bn">бан</span>' : '',
           u.rank > 0 ? `<span class="pill">${u.rank}</span>` : '',
         ].join(' ');
+        const meta = isDeleted
+          ? `ID ${esc(u.pid || '—')} · подарки сохранены`
+          : `${esc(u.nick ? '@' + u.nick : '')} · № ${esc(u.num)} · ID ${esc(u.pid || '—')} · ${Number(u.bal || 0)} ${esc(currency)}${u.username ? ' · tg @' + esc(u.username) : ''}`;
         return `<button class="user" data-num="${esc(u.num)}">
-          <span class="avatar" style="--h:${hue}">${esc((u.name || u.nick || '?').slice(0, 1).toUpperCase())}</span>
+          <span class="avatar ${isDeleted ? 'del' : ''}" style="--h:${hue}">${esc(initial)}</span>
           <span class="info">
-            <span class="nm"><i class="dot ${dot}"></i>${esc(u.name || u.nick)} ${badges}</span>
-            <span class="meta">${esc(u.nick ? '@' + u.nick : '')} · № ${esc(u.num)} · ID ${esc(u.pid || '—')} · ${Number(u.bal || 0)} ${esc(currency)}${u.username ? ' · tg @' + esc(u.username) : ''}</span>
+            <span class="nm"><i class="dot ${dot}"></i>${esc(name)} ${badges}</span>
+            <span class="meta">${meta}</span>
           </span>
-          <span class="right">${u.linked ? 'был(а) ' + timeAgo(u.seen) : 'не привязан'}<br>${date(u.created)}</span>
+          <span class="right">${isDeleted ? 'удалён' : (u.linked ? 'был(а) ' + timeAgo(u.seen) : 'не привязан')}<br>${date(u.created)}</span>
         </button>`;
       }).join('');
       el.querySelectorAll('.user').forEach(b => b.onclick = () => openUser(b.dataset.num));
@@ -1082,6 +1211,9 @@ textarea.fld{resize:vertical;min-height:92px}
   function renderUserModal() {
     if (!current) return;
     const u = current;
+    const isDeleted = !!u.deleted;
+    const selectedVf = Array.isArray(u.vf) ? u.vf : [];
+    const verifBoxes = verifs().map(v => `<label class="vchk"><input type="checkbox" data-vf="${esc(v.id)}" ${selectedVf.includes(v.id) ? 'checked' : ''}><i class="vhx" style="--c:${esc(v.color || '#4db8ff')}">${esc(v.icon || '✓')}</i>${esc(v.name)}</label>`).join('');
     const codeLine = currentCode && currentCode.active
       ? `Код активен до ${new Date(currentCode.until * 1000).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`
       : 'Активного кода нет';
@@ -1089,9 +1221,10 @@ textarea.fld{resize:vertical;min-height:92px}
     overlay.className = 'overlay';
     overlay.innerHTML = `<div class="sheet">
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
-        <div><h3>${esc(u.name || u.nick)}</h3><div class="sub">№ ${esc(u.num)} · @${esc(u.nick)} · ID ${esc(u.pid || '—')}${u.username ? ' · tg @' + esc(u.username) : ''}</div></div>
+        <div><h3>${esc(isDeleted ? 'Удалённый аккаунт' : (u.name || u.nick))} ${isDeleted ? '<span class="pill bn">удалён</span>' : ''}</h3><div class="sub">№ ${esc(u.num)} · ${isDeleted ? '' : '@' + esc(u.nick) + ' · '}ID ${esc(u.pid || '—')}${u.username ? ' · tg @' + esc(u.username) : ''}</div></div>
         <button class="btn ghost sm" data-close>Закрыть</button>
       </div>
+      ${isDeleted ? '<div class="sub" style="padding:12px 14px;border-radius:14px;background:rgba(255,93,93,.1);border:1px solid rgba(255,93,93,.25);color:#ff9a9a">Аккаунт удалён. ID и подарки сохранены, вход заблокирован. Восстановите аккаунт, чтобы снова им управлять.</div>' : ''}
       <div class="row" style="margin-bottom:8px">
         <button class="btn ghost sm" data-copy>Копировать номер</button>
         <button class="btn ghost sm" data-copy-id>Копировать ID</button>
@@ -1123,6 +1256,8 @@ textarea.fld{resize:vertical;min-height:92px}
       <select class="fld" id="uRank">${[0,1,2,3,4,5,6,7,8,9,10].map(r => `<option value="${r}" ${r === u.rank ? 'selected' : ''}>${r}${r === 10 ? ' — создатель' : ''}</option>`).join('')}</select>
       <label class="lb">Заметка</label>
       <input class="fld" id="uNote" maxlength="200" value="${esc(u.note)}" placeholder="Только для админов">
+      <label class="lb">Динамические значки</label>
+      <div class="row" style="gap:8px">${verifBoxes || '<span class="sub" style="margin:0">Значков нет — создайте их в блоке «Верификации».</span>'}</div>
       <div style="margin-top:10px">
         <label class="switch">Premium <i class="sw ${u.premium ? 'on' : ''}" data-sw="premium"></i></label>
         <label class="switch">Верифицирован <i class="sw ${u.verified ? 'on' : ''}" data-sw="verified"></i></label>
@@ -1130,7 +1265,9 @@ textarea.fld{resize:vertical;min-height:92px}
       </div>
       <div class="row" style="margin-top:18px">
         <button class="btn" data-save>Сохранить</button>
-        <button class="btn dg" data-delete>Удалить</button>
+        ${isDeleted
+          ? '<button class="btn ghost" data-restore>Восстановить</button>'
+          : '<button class="btn dg" data-delete>Удалить</button>'}
       </div>
     </div>`;
     document.body.appendChild(overlay);
@@ -1206,6 +1343,9 @@ textarea.fld{resize:vertical;min-height:92px}
         rank: Number($('#uRank').value),
         note: $('#uNote').value.trim(),
       };
+      if (verifLoaded) {
+        payload.vf = [...overlay.querySelectorAll('[data-vf]:checked')].map(el => el.dataset.vf);
+      }
       overlay.querySelectorAll('[data-sw]').forEach(sw => payload[sw.dataset.sw] = sw.classList.contains('on'));
       try {
         await api('admin_update', payload);
@@ -1215,9 +1355,25 @@ textarea.fld{resize:vertical;min-height:92px}
       } catch (e) { toast(e.message); }
     };
     overlay.querySelector('[data-delete]').onclick = async () => {
-      if (!confirm(`Удалить аккаунт № ${u.num}? Коды и привязка будут удалены.`)) return;
-      try { await api('admin_delete', { num: u.num }); toast('Удалён'); close(); loadUsers(); loadStats(); loadEvents(); }
-      catch (e) { toast(e.message); }
+      if (!confirm(`Удалить аккаунт № ${u.num}? Профиль станет «Удалённый аккаунт», ID и подарки сохранятся.`)) return;
+      try {
+        await api('admin_delete', { num: u.num });
+        toast('Аккаунт удалён');
+        close();
+        loadUsers(); loadStats(); loadEvents();
+        openUser(u.num);
+      } catch (e) { toast(e.message); }
+    };
+    const restore = overlay.querySelector('[data-restore]');
+    if (restore) restore.onclick = async () => {
+      if (!confirm(`Восстановить аккаунт № ${u.num}?`)) return;
+      try {
+        await api('admin_restore', { num: u.num });
+        toast('Аккаунт восстановлен');
+        close();
+        loadUsers(); loadStats(); loadEvents();
+        openUser(u.num);
+      } catch (e) { toast(e.message); }
     };
   }
 

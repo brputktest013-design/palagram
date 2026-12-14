@@ -3,6 +3,7 @@ use std::collections::HashMap;
 
 pub const OWNER: &str = "ilham";
 pub const ROBOT: &str = "palagram_robots";
+pub const DELETED_NAME: &str = "Удалённый аккаунт";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -15,8 +16,13 @@ pub struct User {
     pub h: String,
     pub ts: f64,
     pub rank: u8,
+    #[serde(default, alias = "deleted")]
+    pub del: bool,
     pub ver: bool,
     pub prem: bool,
+    /// ID динамических верификаций из каталога Firebase.
+    #[serde(default)]
+    pub vf: Vec<String>,
     pub bio: String,
     pub hue: u16,
     pub seen: f64,
@@ -50,8 +56,10 @@ impl Default for User {
             h: String::new(),
             ts: 0.0,
             rank: 0,
+            del: false,
             ver: false,
             prem: false,
+            vf: Vec::new(),
             bio: String::new(),
             hue: 0,
             seen: 0.0,
@@ -209,6 +217,21 @@ pub struct GiftClaim {
     pub ts: f64,
 }
 
+/// Динамический значок верификации. Создаётся в админке и хранится в Firebase,
+/// поэтому новый значок появляется в приложении без пересборки.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Verification {
+    pub id: String,
+    pub name: String,
+    /// Эмодзи или короткая подпись.
+    pub icon: String,
+    /// Цвет в hex, например `#4db8ff`.
+    pub color: String,
+    pub live: bool,
+    pub ts: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -259,6 +282,10 @@ pub struct AppState {
     pub gifts: HashMap<String, Gift>,
     /// Подарки текущего пользователя.
     pub my_gifts: Vec<GiftClaim>,
+    /// Все выданные подарки по никам — чтобы показывать их и в чужом профиле.
+    pub gift_claims: HashMap<String, Vec<GiftClaim>>,
+    /// Каталог динамических верификаций из Firebase.
+    pub verifications: HashMap<String, Verification>,
 }
 
 impl AppState {
@@ -272,6 +299,13 @@ impl AppState {
             self.users.insert(ROBOT.into(), robot_user());
         }
         for user in self.users.values_mut() {
+            if user.del {
+                user.dn = DELETED_NAME.into();
+                user.ver = false;
+                user.prem = false;
+                user.rank = 0;
+                user.vf.clear();
+            }
             if user.dn.is_empty() {
                 user.dn = user.n.clone();
             }
@@ -287,11 +321,17 @@ impl AppState {
         }
         self.my_gifts
             .sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+        for list in self.gift_claims.values_mut() {
+            list.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+        }
         self
     }
 
     pub fn display(&self, name: &str) -> String {
         if let Some(user) = self.users.get(name) {
+            if user.del {
+                return DELETED_NAME.into();
+            }
             if !user.dn.is_empty() {
                 return user.dn.clone();
             }
@@ -380,6 +420,8 @@ pub fn robot_user() -> User {
         h: "!".into(),
         ts: 0.0,
         rank: 0,
+        del: false,
+        vf: Vec::new(),
         ver: true,
         prem: false,
         bio: "Официальный бот для создания и управления ботами Palagram.".into(),

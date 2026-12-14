@@ -425,3 +425,31 @@
 #cnt.warn {
     color: #ffb86b;
 }
+
+/* Удалённые аккаунты: как в Telegram — серый аватар и имя-заглушка. */
+.av.del {
+    background: linear-gradient(180deg, #4a4a4e, #242427);
+    color: #8e8e93;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+.cov.del {
+    background: linear-gradient(160deg, #3a3a3e, #171719 75%, #000);
+    filter: saturate(.15);
+}
+.cov.del .orb,
+.cov.del .stars {
+    opacity: .15;
+}
+.pill.bn {
+    color: #ff9a9a;
+    background: rgba(255, 69, 58, .16);
+}
+
+/* Динамическая верификация из каталога Firebase. */
+.vbadge.dyn {
+    background: var(--c, #4db8ff);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--c, #4db8ff) 22%, transparent);
+}
+.hidden {
+    display: none !important;
+}

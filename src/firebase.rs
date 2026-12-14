@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use wasm_bindgen::JsValue;
 
-use crate::model::{AppState, Gift, GiftClaim, Msg, Post, User};
+use crate::model::{AppState, Gift, GiftClaim, Msg, Post, User, Verification, DELETED_NAME};
 
 const CONFIG_KEY: &str = "palagram_fb_config";
 const AUTH_KEY: &str = "palagram_fb_auth";
@@ -29,6 +29,18 @@ struct AccountMirror {
     pid: String,
     #[serde(default)]
     nick: String,
+    #[serde(default, alias = "deleted")]
+    deleted: Option<bool>,
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default)]
+    vf: Option<Vec<String>>,
+    #[serde(default)]
+    rank: Option<u8>,
+    #[serde(default)]
+    premium: Option<bool>,
+    #[serde(default)]
+    verified: Option<bool>,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -550,20 +562,34 @@ async fn sync_rtdb(state: RwSignal<AppState>, me: &str, config: &Config) -> Resu
             gift.id = id.clone();
         }
     }
-    let claims: HashMap<String, GiftClaim> =
-        get_rtdb(&format!("{base}/palagram/gift_claims/{}.json", enc(me)))
+    let claims: HashMap<String, HashMap<String, GiftClaim>> =
+        get_rtdb(&format!("{base}/palagram/gift_claims.json"))
             .await?
             .unwrap_or_default();
-    let mut my_gifts: Vec<GiftClaim> = claims
-        .into_iter()
-        .map(|(id, mut claim)| {
-            if claim.id.is_empty() {
-                claim.id = id;
-            }
-            claim
-        })
-        .collect();
-    my_gifts.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+    let mut gift_claims: HashMap<String, Vec<GiftClaim>> = HashMap::new();
+    for (nick, list) in claims {
+        let mut items: Vec<GiftClaim> = list
+            .into_iter()
+            .map(|(id, mut claim)| {
+                if claim.id.is_empty() {
+                    claim.id = id;
+                }
+                claim
+            })
+            .collect();
+        items.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+        gift_claims.insert(nick, items);
+    }
+    let my_gifts = gift_claims.get(me).cloned().unwrap_or_default();
+    let mut verifications: HashMap<String, Verification> =
+        get_rtdb(&format!("{base}/palagram/verifications.json"))
+            .await?
+            .unwrap_or_default();
+    for (id, verification) in verifications.iter_mut() {
+        if verification.id.is_empty() {
+            verification.id = id.clone();
+        }
+    }
     let balances: HashMap<String, AccountMirror> =
         get_rtdb(&format!("{base}/palagram/accounts.json"))
             .await?
@@ -572,6 +598,8 @@ async fn sync_rtdb(state: RwSignal<AppState>, me: &str, config: &Config) -> Resu
     state.update(|s| {
         s.gifts = gifts;
         s.my_gifts = my_gifts;
+        s.gift_claims = gift_claims;
+        s.verifications = verifications;
         merge_users(s, me, users.into_values().collect());
         let mirrors: HashMap<String, AccountMirror> = balances
             .into_values()
@@ -585,6 +613,37 @@ async fn sync_rtdb(state: RwSignal<AppState>, me: &str, config: &Config) -> Resu
                 user.bal = mirror.bal;
                 if !mirror.pid.is_empty() {
                     user.pid = mirror.pid.clone();
+                }
+                let owner = user.n.eq_ignore_ascii_case(crate::model::OWNER);
+                if mirror.deleted.unwrap_or(false) {
+                    user.del = true;
+                    user.dn = DELETED_NAME.into();
+                    user.ver = false;
+                    user.prem = false;
+                    user.rank = 0;
+                    user.vf.clear();
+                } else {
+                    user.del = false;
+                    if let Some(name) = mirror
+                        .name
+                        .as_deref()
+                        .map(str::trim)
+                        .filter(|name| !name.is_empty())
+                    {
+                        user.dn = name.to_string();
+                    }
+                    user.vf = mirror.vf.clone().unwrap_or_default();
+                    if let Some(rank) = mirror.rank {
+                        if !owner {
+                            user.rank = rank;
+                        }
+                    }
+                    if let Some(verified) = mirror.verified {
+                        user.ver = verified || owner;
+                    }
+                    if let Some(premium) = mirror.premium {
+                        user.prem = premium || owner;
+                    }
                 }
             }
         }
@@ -712,8 +771,10 @@ fn merge_me(local: &mut User, remote: &User) {
     } else {
         remote.rank
     };
+    local.del = remote.del;
     local.ver = remote.ver;
     local.prem = remote.prem;
+    local.vf = remote.vf.clone();
     if !remote.bio.is_empty() {
         local.bio = remote.bio.clone();
     }
