@@ -26,10 +26,13 @@ class OtaUpdater(private val activity: MainActivity) {
     fun check() {
         Thread {
             try {
-                val connection = (URL(BuildConfig.OTA_URL).openConnection() as HttpURLConnection).apply {
+                val freshUrl = BuildConfig.OTA_URL + "?t=" + System.currentTimeMillis()
+                val connection = (URL(freshUrl).openConnection() as HttpURLConnection).apply {
                     connectTimeout = 15_000
                     readTimeout = 15_000
                     instanceFollowRedirects = true
+                    useCaches = false
+                    setRequestProperty("Cache-Control", "no-cache")
                     setRequestProperty("User-Agent", "PalagramApp/${BuildConfig.VERSION_NAME}")
                 }
                 val text = connection.inputStream.bufferedReader().use { it.readText() }
