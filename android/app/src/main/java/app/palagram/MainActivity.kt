@@ -128,7 +128,7 @@ class MainActivity : AppCompatActivity() {
         })
 
         if (savedInstanceState == null) {
-            web.loadUrl(BuildConfig.WEB_URL)
+            web.loadUrl(entryUrl())
         } else {
             web.restoreState(savedInstanceState)
         }
@@ -138,6 +138,11 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (::ota.isInitialized) ota.onResume()
+    }
+
+    private fun entryUrl(): String {
+        val separator = if (BuildConfig.WEB_URL.contains("?")) "&" else "?"
+        return BuildConfig.WEB_URL + separator + "v=" + System.currentTimeMillis()
     }
 
     private fun openExternal(uri: Uri) {

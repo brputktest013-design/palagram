@@ -666,7 +666,6 @@ fn Login() -> impl IntoView {
                     placeholder="Номер из бота, например +1 555…"
                     inputmode="tel"
                     autocomplete="off"
-                    maxlength="20"
                     prop:value=move || number.get()
                     on:input=move |ev| number.set(event_target_value(&ev))
                 />
