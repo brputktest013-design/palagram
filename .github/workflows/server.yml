@@ -70,11 +70,17 @@ jobs:
           token = login.get("token", "")
           stats = call("admin_stats", {}, token)
           print("stats:", json.dumps(stats.get("stats", {}), ensure_ascii=False))
-          print("mode:", stats.get("mode"), "bot:", stats.get("bot"))
+          print("mode:", stats.get("mode"))
+          print("events:", [str(e.get("x", ""))[:20] for e in stats.get("events", []) if isinstance(e, dict)])
           user = call("admin_user", {"id": "33683023656"}, token)
-          print("user:", json.dumps(user.get("user", {}), ensure_ascii=False))
-          print("code:", json.dumps(user.get("code"), ensure_ascii=False))
+          u = user.get("user", {})
+          print("account:", json.dumps({
+              "linked": u.get("linked"),
+              "deleted": u.get("deleted"),
+              "blocked": u.get("blocked"),
+              "has_code": bool((user.get("code") or {}).get("active")),
+          }, ensure_ascii=False))
           # Check POST handling without issuing a real login code.
           invalid = call("req", {"num": "000000"})
-          print("req invalid:", json.dumps(invalid, ensure_ascii=False))
+          print("req invalid:", json.dumps({"ok": invalid.get("ok"), "err": invalid.get("err")}, ensure_ascii=False))
           PY
