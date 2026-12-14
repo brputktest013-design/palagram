@@ -9,6 +9,7 @@ import java.net.HttpURLConnection
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.URL
+import javax.net.ssl.SNIHostName
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 
@@ -136,6 +137,7 @@ class ApiBridge(private val web: WebView) {
                 .createSocket(raw, TECH_HOST, 443, true) as SSLSocket
             ssl.sslParameters = ssl.sslParameters.apply {
                 endpointIdentificationAlgorithm = "HTTPS"
+                serverNames = listOf(SNIHostName(TECH_HOST))
             }
             ssl.startHandshake()
 
