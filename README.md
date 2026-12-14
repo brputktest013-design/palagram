@@ -14,7 +14,7 @@ APK собирается и подписывается в GitHub Actions.
 - `styles/` — оригинальные стили Palagram.
 - `server/tgbot.php` — Telegram-бот: номер, код входа, ник, API для сайта и админки.
 - `server/admin.html` — отдельная админ-панель.
-- `android/` — Android WebView-приложение с OTA-обновлением.
+- `android/` — Android-приложение со встроенным сайтом (WASM внутри APK).
 - `.github/workflows/pages.yml` — сборка и публикация сайта на GitHub Pages.
 - `.github/workflows/android.yml` — подписанный APK, `ota.json` и релиз `apk-latest`.
 - `firebase-config.json` — Firebase Realtime Database и адрес API бота.
@@ -69,13 +69,24 @@ php -S 127.0.0.1:8779
 
 После пуша в `main` workflow `Palagram APK`:
 
-1. собирает подписанный release-APK;
-2. считает SHA-256;
-3. публикует `app-release.apk` и `ota.json` в релизе `apk-latest`.
+1. собирает сайт (`trunk build --release --public-url ./`);
+2. копирует `dist/` внутрь APK в `assets/www/`;
+3. собирает подписанный release-APK;
+4. считает SHA-256;
+5. публикует `app-release.apk` и `ota.json` в релизе `apk-latest`.
+
+APK теперь полноценный и автономный: HTML, JS, CSS и WASM лежат внутри,
+а не подгружаются с GitHub Pages. Вес APK больше, зато приложение не зависит
+от доступности сайта и кэша WebView.
 
 Приложение при запуске читает `ota.json`, сравнивает `versionCode` и предлагает
-обновление. Скачанный APK проверяется по SHA-256 и отдаётся системному
-установщику. Для установки нужно разрешить установку из неизвестного источника.
+обновление. APK скачивается браузером, после чего пользователь открывает файл
+и подтверждает установку. Внутри приложения больше нет разрешения
+`REQUEST_INSTALL_PACKAGES`, поэтому оно не устанавливает APK само.
+
+> Play Protect может показывать предупреждение для любого APK вне Google Play.
+> Полностью убрать его можно только публикацией в Play Store. В этой сборке
+> убрано разрешение на установку приложений — основной технический триггер.
 
 Подписной ключ лежит в GitHub Secrets (`ANDROID_KEYSTORE_*`), локальная копия —
 вне репозитория. Первая установка новой подписанной сборки поверх старой
@@ -84,8 +95,9 @@ debug-сборки может потребовать одного удалени
 Сборка вручную:
 
 ```bash
+trunk build --release --public-url ./
 cd android
-gradle :app:assembleDebug -PpalagramWebUrl=https://example.com/
+gradle :app:assembleRelease -PpalagramVersionCode=1 -PpalagramVersionName=1.0.1
 ```
 
 ## Безопасность

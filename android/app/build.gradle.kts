@@ -1,3 +1,5 @@
+import org.gradle.api.tasks.Copy
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -5,6 +7,7 @@ plugins {
 
 val appVersionCode = (project.findProperty("palagramVersionCode") as String?)?.toIntOrNull() ?: 1
 val appVersionName = (project.findProperty("palagramVersionName") as String?) ?: "1.0"
+val bundledWeb = (project.findProperty("palagramBundledWeb") as String?)?.toBoolean() ?: true
 val signingStore = System.getenv("PALAGRAM_KEYSTORE")
 val signingPassword = System.getenv("PALAGRAM_KEYSTORE_PASSWORD")
 val signingAlias = System.getenv("PALAGRAM_KEY_ALIAS") ?: "palagram"
@@ -24,6 +27,7 @@ android {
         val webUrl = (project.findProperty("palagramWebUrl") as String?)
             ?: "https://brputktest013-design.github.io/palagram/"
         buildConfigField("String", "WEB_URL", "\"$webUrl\"")
+        buildConfigField("boolean", "BUNDLED_WEB", bundledWeb.toString())
         buildConfigField(
             "String",
             "OTA_URL",
@@ -39,6 +43,7 @@ android {
                 keyAlias = signingAlias
                 keyPassword = signingKeyPassword
                 storeType = "PKCS12"
+                enableV3Signing = true
             }
         }
     }
@@ -68,9 +73,22 @@ android {
     }
 }
 
+val copyWebAssets by tasks.registering(Copy::class) {
+    from(rootProject.file("../dist"))
+    into(layout.projectDirectory.dir("src/main/assets/www"))
+    doFirst {
+        if (!rootProject.file("../dist/index.html").exists()) {
+            throw GradleException("Web build not found. Run: trunk build --release --public-url ./")
+        }
+        project.delete(layout.projectDirectory.dir("src/main/assets/www"))
+    }
+}
+tasks.named("preBuild") { dependsOn(copyWebAssets) }
+
 dependencies {
     implementation("androidx.core:core-ktx:1.15.0")
     implementation("androidx.appcompat:appcompat:1.7.0")
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation("androidx.swiperefreshlayout:swiperefreshlayout:1.1.0")
+    implementation("androidx.webkit:webkit:1.12.1")
 }

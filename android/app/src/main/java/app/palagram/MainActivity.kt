@@ -10,6 +10,7 @@ import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
@@ -18,12 +19,20 @@ import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
+import androidx.webkit.WebViewAssetLoader
+import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var swipe: SwipeRefreshLayout
     private lateinit var ota: OtaUpdater
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+
+    private val assetLoader by lazy {
+        WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", AssetHandler())
+            .build()
+    }
 
     private val filePicker = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
@@ -80,10 +89,21 @@ class MainActivity : AppCompatActivity() {
                 request: WebResourceRequest?
             ): Boolean {
                 val uri = request?.url ?: return false
-                val baseHost = Uri.parse(BuildConfig.WEB_URL).host
+                val baseHost = if (BuildConfig.BUNDLED_WEB) {
+                    "appassets.androidplatform.net"
+                } else {
+                    Uri.parse(BuildConfig.WEB_URL).host
+                }
                 if (uri.host == baseHost) return false
                 openExternal(uri)
                 return true
+            }
+
+            override fun shouldInterceptRequest(
+                view: WebView?,
+                request: WebResourceRequest?
+            ): WebResourceResponse? {
+                return request?.let { assetLoader.shouldInterceptRequest(it.url) }
             }
 
             override fun onPageFinished(view: WebView?, url: String?) {
@@ -135,14 +155,41 @@ class MainActivity : AppCompatActivity() {
         web.postDelayed({ ota.check() }, 2_000)
     }
 
-    override fun onResume() {
-        super.onResume()
-        if (::ota.isInitialized) ota.onResume()
-    }
-
     private fun entryUrl(): String {
+        if (BuildConfig.BUNDLED_WEB) {
+            return "https://appassets.androidplatform.net/assets/www/index.html"
+        }
         val separator = if (BuildConfig.WEB_URL.contains("?")) "&" else "?"
         return BuildConfig.WEB_URL + separator + "v=" + System.currentTimeMillis()
+    }
+
+    private inner class AssetHandler : WebViewAssetLoader.PathHandler {
+        override fun handle(path: String): WebResourceResponse? {
+            val assetPath = path.trimStart('/')
+            if (assetPath.isEmpty() || assetPath.contains("..")) return null
+            return try {
+                val mime = when {
+                    assetPath.endsWith(".html") -> "text/html"
+                    assetPath.endsWith(".js") -> "application/javascript"
+                    assetPath.endsWith(".css") -> "text/css"
+                    assetPath.endsWith(".wasm") -> "application/wasm"
+                    assetPath.endsWith(".json") -> "application/json"
+                    assetPath.endsWith(".svg") -> "image/svg+xml"
+                    assetPath.endsWith(".png") -> "image/png"
+                    assetPath.endsWith(".ico") -> "image/x-icon"
+                    else -> "application/octet-stream"
+                }
+                val encoding = if (
+                    mime.startsWith("text/") ||
+                    mime == "application/javascript" ||
+                    mime == "application/json" ||
+                    mime == "image/svg+xml"
+                ) "utf-8" else null
+                WebResourceResponse(mime, encoding, assets.open(assetPath))
+            } catch (_: IOException) {
+                null
+            }
+        }
     }
 
     private fun openExternal(uri: Uri) {
