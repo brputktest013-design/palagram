@@ -6,6 +6,8 @@ import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
+import android.util.Log
+import android.webkit.ConsoleMessage
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -128,6 +130,14 @@ class MainActivity : AppCompatActivity() {
         }
 
         web.webChromeClient = object : WebChromeClient() {
+            override fun onConsoleMessage(message: ConsoleMessage): Boolean {
+                Log.i(
+                    "PalagramWeb",
+                    "${message.message()} (${message.sourceId()}:${message.lineNumber()})"
+                )
+                return true
+            }
+
             override fun onShowFileChooser(
                 webView: WebView?,
                 callback: ValueCallback<Array<Uri>>?,
@@ -161,6 +171,37 @@ class MainActivity : AppCompatActivity() {
             web.restoreState(savedInstanceState)
         }
         web.postDelayed({ ota.check() }, 2_000)
+        networkSelfTest()
+    }
+
+    /**
+     * Проверка сети из процесса приложения, независимо от WebView и JS.
+     * Результат пишется в logcat с тегом PalagramNet.
+     */
+    private fun networkSelfTest() {
+        Thread {
+            val url = "https://gramcord.online/palagram/api.php?a=info"
+            try {
+                val connection = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
+                    connectTimeout = 15_000
+                    readTimeout = 20_000
+                    useCaches = false
+                    setRequestProperty("Accept", "application/json")
+                    setRequestProperty("User-Agent", "PalagramApp/${BuildConfig.VERSION_NAME}")
+                }
+                val status = connection.responseCode
+                val stream = if (status in 200..299) connection.inputStream else connection.errorStream
+                val body = stream?.bufferedReader(Charsets.UTF_8)?.use { it.readText() } ?: ""
+                connection.disconnect()
+                Log.i("PalagramNet", "selftest $status ${body.take(120)}")
+            } catch (error: Exception) {
+                Log.e(
+                    "PalagramNet",
+                    "selftest fail ${error.javaClass.name}: ${error.message}",
+                    error
+                )
+            }
+        }.start()
     }
 
     private fun entryUrl(): String {
@@ -269,9 +310,14 @@ class MainActivity : AppCompatActivity() {
         }
         window.PalagramNative.request(url, method, body == null ? '' : String(body), id);
       }).catch(function (error) {
-        // Если системный мост не смог, пробуем обычный fetch WebView.
-        if (nativeFetch) return nativeFetch(input, init);
-        throw error;
+        // Если системный мост не смог, пробуем обычный fetch WebView,
+        // но показываем обе причины, чтобы было видно, где именно сбой.
+        if (!nativeFetch) throw error;
+        return nativeFetch(input, init).catch(function (webError) {
+          var bridge = error && error.message ? error.message : String(error);
+          var web = webError && webError.message ? webError.message : String(webError);
+          throw new TypeError('мост: ' + bridge + ' / web: ' + web);
+        });
       });
     });
   };
