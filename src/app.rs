@@ -573,6 +573,10 @@ fn ToastBar() -> impl IntoView {
 
 /* ------------------------------- login ------------------------------ */
 
+fn phone_digits(value: &str) -> String {
+    value.chars().filter(|c| c.is_ascii_digit()).collect()
+}
+
 #[component]
 fn Login() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
@@ -596,10 +600,9 @@ fn Login() -> impl IntoView {
     });
 
     let request_code = move || {
-        let value = number.get().trim().to_string();
-        let digits = value.chars().all(|c| c.is_ascii_digit());
-        if !(6..=12).contains(&value.chars().count()) || !digits {
-            error.set("Введите номер из бота (6–12 цифр).".into());
+        let value = phone_digits(&number.get());
+        if !(8..=15).contains(&value.chars().count()) {
+            error.set("Введите номер из бота (8–15 цифр).".into());
             return;
         }
         error.set(String::new());
@@ -618,12 +621,11 @@ fn Login() -> impl IntoView {
     };
 
     let submit = move || {
-        let value = number.get().trim().to_string();
+        let value = phone_digits(&number.get());
         let code = bot_code.get().trim().to_string();
-        let digits = value.chars().all(|c| c.is_ascii_digit());
         let code_digits = code.chars().all(|c| c.is_ascii_digit());
-        if !(6..=12).contains(&value.chars().count()) || !digits {
-            error.set("Введите номер из бота (6–12 цифр).".into());
+        if !(8..=15).contains(&value.chars().count()) {
+            error.set("Введите номер из бота (8–15 цифр).".into());
             return;
         }
         if !(4..=8).contains(&code.chars().count()) || !code_digits {
@@ -661,10 +663,10 @@ fn Login() -> impl IntoView {
                 <p>"Откройте Telegram-бота, получите номер и код, затем введите их здесь."</p>
                 <input
                     class="fld"
-                    placeholder="Номер из бота"
-                    inputmode="numeric"
+                    placeholder="Номер из бота, например +1 555…"
+                    inputmode="tel"
                     autocomplete="off"
-                    maxlength="12"
+                    maxlength="20"
                     prop:value=move || number.get()
                     on:input=move |ev| number.set(event_target_value(&ev))
                 />

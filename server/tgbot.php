@@ -101,8 +101,48 @@ function hookMode(): bool {
 function hcode(string $num, string $code): string {
   return hash_hmac('sha256', $num . '|' . $code, secret());
 }
+function countries(): array {
+  return [
+    'us' => ['cc' => '1',   'flag' => '🇺🇸', 'name' => 'США',       'len' => 10, 'start' => ['2', '3', '4', '5', '6', '7', '8', '9']],
+    'ru' => ['cc' => '7',   'flag' => '🇷🇺', 'name' => 'Россия',    'len' => 10, 'start' => ['9']],
+    'kz' => ['cc' => '7',   'flag' => '🇰🇿', 'name' => 'Казахстан', 'len' => 10, 'start' => ['7']],
+    'gb' => ['cc' => '44',  'flag' => '🇬🇧', 'name' => 'Британия',  'len' => 10, 'start' => ['7']],
+    'de' => ['cc' => '49',  'flag' => '🇩🇪', 'name' => 'Германия',  'len' => 10, 'start' => ['15', '16', '17']],
+    'fr' => ['cc' => '33',  'flag' => '🇫🇷', 'name' => 'Франция',   'len' => 9,  'start' => ['6', '7']],
+    'ua' => ['cc' => '380', 'flag' => '🇺🇦', 'name' => 'Украина',   'len' => 9,  'start' => ['6', '7', '9']],
+    'by' => ['cc' => '375', 'flag' => '🇧🇾', 'name' => 'Беларусь',  'len' => 9,  'start' => ['2', '3', '4', '5', '9']],
+    'tr' => ['cc' => '90',  'flag' => '🇹🇷', 'name' => 'Турция',    'len' => 10, 'start' => ['5']],
+    'in' => ['cc' => '91',  'flag' => '🇮🇳', 'name' => 'Индия',     'len' => 10, 'start' => ['6', '7', '8', '9']],
+  ];
+}
+
+function num_country(string $num): ?array {
+  $cs = countries();
+  uasort($cs, fn($a, $b) => strlen((string)$b['cc']) <=> strlen((string)$a['cc']));
+  foreach ($cs as $id => $c) {
+    $cc = (string)$c['cc'];
+    if (strlen($num) === strlen($cc) + (int)$c['len'] && str_starts_with($num, $cc)) {
+      return ['id' => $id] + $c;
+    }
+  }
+  return null;
+}
+
 function fmt_num(string $num): string {
-  return strlen($num) === 8 ? substr($num, 0, 4) . ' ' . substr($num, 4) : $num;
+  if (strlen($num) === 8) return substr($num, 0, 4) . ' ' . substr($num, 4);
+  $c = num_country($num);
+  if (!$c) return '+' . $num;
+  $cc = (string)$c['cc'];
+  $local = substr($num, strlen($cc));
+  $n = strlen($local);
+  if ($cc === '1' && $n === 10) return '+1 (' . substr($local, 0, 3) . ') ' . substr($local, 3, 3) . '-' . substr($local, 6, 4);
+  if ($cc === '7' && $n === 10) return '+7 ' . substr($local, 0, 3) . ' ' . substr($local, 3, 3) . '-' . substr($local, 6, 2) . '-' . substr($local, 8, 2);
+  if ($cc === '44' && $n === 10) return '+44 ' . substr($local, 0, 4) . ' ' . substr($local, 4, 6);
+  if ($cc === '49') return '+49 ' . substr($local, 0, 3) . ' ' . substr($local, 3);
+  if ($cc === '33' && $n === 9) return '+33 ' . substr($local, 0, 1) . ' ' . substr($local, 1, 2) . ' ' . substr($local, 3, 2) . ' ' . substr($local, 5, 2) . ' ' . substr($local, 7, 2);
+  if (($cc === '380' || $cc === '375') && $n === 9) return '+' . $cc . ' ' . substr($local, 0, 2) . ' ' . substr($local, 2, 3) . ' ' . substr($local, 5, 2) . ' ' . substr($local, 7, 2);
+  if (($cc === '90' || $cc === '91') && $n === 10) return '+' . $cc . ' ' . substr($local, 0, 3) . ' ' . substr($local, 3, 3) . ' ' . substr($local, 6, 2) . ' ' . substr($local, 8, 2);
+  return '+' . $cc . ' ' . trim(chunk_split($local, 3, ' '));
 }
 function now(): int { return time(); }
 
@@ -204,16 +244,31 @@ function acc_by_nick(string $nick): ?array {
 function acc_find(string $value): ?array {
   $value = trim($value);
   if ($value === '') return null;
-  if (preg_match('/^\d{6,15}$/', $value)) {
-    $a = acc_by_num($value);
+  $digits = preg_replace('/\D+/', '', $value);
+  if ($digits !== '' && strlen($digits) >= 6 && strlen($digits) <= 15) {
+    $a = acc_by_num($digits);
     if ($a) return $a;
   }
   return acc_by_nick(ltrim($value, '@'));
 }
-function new_num(): ?string {
+function new_num(string $countryId = ''): ?string {
   $a = accounts();
-  for ($i = 0; $i < 200; $i++) {
-    $n = (string)random_int(10000000, 99999999);
+  if ($countryId === '') {
+    for ($i = 0; $i < 200; $i++) {
+      $n = (string)random_int(10000000, 99999999);
+      if (!isset($a[$n])) return $n;
+    }
+    return null;
+  }
+  $c = countries()[$countryId] ?? null;
+  if (!$c) return null;
+  $cc = (string)$c['cc'];
+  $starts = array_values((array)($c['start'] ?? ['9']));
+  $len = (int)$c['len'];
+  for ($i = 0; $i < 500; $i++) {
+    $local = (string)$starts[random_int(0, count($starts) - 1)];
+    while (strlen($local) < $len) $local .= (string)random_int(0, 9);
+    $n = $cc . $local;
     if (!isset($a[$n])) return $n;
   }
   return null;
@@ -233,17 +288,20 @@ function new_nick(string $num): string {
   return $nick;
 }
 
-function create_account(string $chat, string $name, string $username): ?array {
+function create_account(string $chat, string $name, string $username, string $countryId = ''): ?array {
   $h = lock();
   $all = accounts();
   foreach ($all as $acc) {
     if ((string)($acc['chat'] ?? '') === $chat) { unlock($h); return $acc; }
   }
-  $num = new_num();
+  $num = new_num($countryId);
   if ($num === null) { unlock($h); return null; }
+  $c = countries()[$countryId] ?? null;
   $nick = new_nick($num);
   $acc = [
     'num' => $num,
+    'cc' => $c ? (string)$c['cc'] : '',
+    'country' => $c ? $countryId : '',
     'chat' => $chat,
     'nick' => $nick,
     'name' => mb_substr(trim($name) !== '' ? trim($name) : ('Гость ' . substr($num, -4)), 0, 40),
@@ -261,7 +319,34 @@ function create_account(string $chat, string $name, string $username): ?array {
   $all[$num] = $acc;
   save_accounts($all);
   unlock($h);
-  ev('register', $num, '@' . $nick);
+  ev('register', $num, '@' . $nick . ($c ? ' · +' . $c['cc'] : ''));
+  return $acc;
+}
+
+function reassign_number(array $acc, string $countryId): ?array {
+  $c = countries()[$countryId] ?? null;
+  if (!$c) return null;
+  $h = lock();
+  $all = accounts();
+  $old = (string)($acc['num'] ?? '');
+  $num = new_num($countryId);
+  if ($num === null) { unlock($h); return null; }
+  if ($old !== '' && isset($all[$old])) unset($all[$old]);
+  $acc['num'] = $num;
+  $acc['cc'] = (string)$c['cc'];
+  $acc['country'] = $countryId;
+  $acc['fbe'] = 'p' . $num . '.' . now() . '@palagram.app';
+  $all[$num] = $acc;
+  save_accounts($all);
+  if ($old !== '') {
+    $codes = rd('codes', []);
+    if (is_array($codes)) {
+      unset($codes[$old]);
+      wr('codes', $codes);
+    }
+  }
+  unlock($h);
+  ev('number', $num, 'новый номер ' . fmt_num($num));
   return $acc;
 }
 
@@ -395,8 +480,36 @@ function verify_code(string $num, string $code): array {
 function mainKeyboard(): array {
   return ['inline_keyboard' => [
     [['text' => '🔑 Получить код', 'callback_data' => 'code'], ['text' => '👤 Мой номер', 'callback_data' => 'me']],
-    [['text' => '✏️ Сменить ник', 'callback_data' => 'nick'], ['text' => '❓ Помощь', 'callback_data' => 'help']],
+    [['text' => '✏️ Сменить ник', 'callback_data' => 'nick'], ['text' => '🌍 Сменить номер', 'callback_data' => 'ccmenu']],
+    [['text' => '❓ Помощь', 'callback_data' => 'help']],
   ]];
+}
+
+function countryKeyboard(): array {
+  $rows = [];
+  $row = [];
+  foreach (countries() as $id => $c) {
+    $row[] = ['text' => $c['flag'] . ' ' . $c['name'] . ' (+' . $c['cc'] . ')', 'callback_data' => 'cc:' . $id];
+    if (count($row) === 2) { $rows[] = $row; $row = []; }
+  }
+  if ($row) $rows[] = $row;
+  return ['inline_keyboard' => $rows];
+}
+
+function ask_country(string $chat, bool $change = false): void {
+  $text = $change
+    ? "🌍 Выберите новый номер.\nСтарый номер перестанет работать, ник и данные сохранятся."
+    : "🌍 Выберите страну — бот выдаст номер с её кодом.\nНапример: +1, +7, +44.";
+  bot_send($chat, $text, countryKeyboard());
+}
+
+function send_welcome(string $chat, array $acc, string $prefix = ''): void {
+  $send = send_code_message($acc);
+  if (!$send['ok']) {
+    bot_send($chat, $prefix . 'Код уже отправлен выше. Повторите через ' . (int)($send['wait'] ?? 15) . ' сек.', mainKeyboard());
+    return;
+  }
+  bot_send($chat, $prefix . 'Код отправлен выше. Введите номер и код на сайте Palagram.', mainKeyboard());
 }
 
 function send_code_message(array $acc, bool $force = false): array {
@@ -440,26 +553,16 @@ function handle_start(string $chat, array $from): void {
     bot_send($chat, "🚫 Ваш аккаунт заблокирован.\nНомер: " . fmt_num((string)$acc['num']));
     return;
   }
-  $fresh = false;
   if (!$acc) {
-    $name = trim((string)($from['first_name'] ?? '') . ' ' . (string)($from['last_name'] ?? ''));
-    $acc = create_account($chat, $name, (string)($from['username'] ?? ''));
-    if (!$acc) {
-      bot_send($chat, 'Не удалось создать номер. Попробуйте позже.');
-      return;
-    }
-    $fresh = true;
-  }
-  $prefix = $fresh
-    ? "Добро пожаловать в Palagram!\n\nВаш номер: " . fmt_num((string)$acc['num']) . "\nВаш ник: @{$acc['nick']}\n\n"
-    : '';
-  $send = send_code_message($acc);
-  if (!$send['ok']) {
-    bot_send($chat, $prefix . 'Код уже отправлен выше. Повторите через ' . (int)($send['wait'] ?? 15) . ' сек.', mainKeyboard());
+    ask_country($chat);
     return;
   }
-  $text = $prefix . 'Код отправлен выше. Введите номер и код на сайте Palagram.';
-  bot_send($chat, $text, mainKeyboard());
+  $send = send_code_message($acc);
+  if (!$send['ok']) {
+    bot_send($chat, 'Код уже отправлен выше. Повторите через ' . (int)($send['wait'] ?? 15) . ' сек.', mainKeyboard());
+    return;
+  }
+  bot_send($chat, 'Код отправлен выше. Введите номер и код на сайте Palagram.', mainKeyboard());
 }
 
 function handle_message(array $m): void {
@@ -579,6 +682,70 @@ function handle_callback(array $cb): void {
   $chat = (string)($cb['message']['chat']['id'] ?? '');
   $data = (string)($cb['data'] ?? '');
   if ($chat === '') return;
+  if (str_starts_with($data, 'cc:')) {
+    $countryId = substr($data, 3);
+    $c = countries()[$countryId] ?? null;
+    if (!$c) { answer_cb($id, 'Неизвестная страна'); return; }
+    $acc = acc_by_chat($chat);
+    if (!$acc) {
+      $from = is_array($cb['from'] ?? null) ? $cb['from'] : [];
+      $name = trim((string)($from['first_name'] ?? '') . ' ' . (string)($from['last_name'] ?? ''));
+      $acc = create_account($chat, $name, (string)($from['username'] ?? ''), $countryId);
+      if (!$acc) {
+        bot_send($chat, 'Не удалось создать номер. Попробуйте позже.');
+        answer_cb($id);
+        return;
+      }
+      $mid = (int)($cb['message']['message_id'] ?? 0);
+      if ($mid > 0) {
+        tg('editMessageReplyMarkup', [
+          'chat_id' => $chat,
+          'message_id' => $mid,
+          'reply_markup' => json_encode(['inline_keyboard' => []]),
+        ]);
+      }
+      $prefix = "Добро пожаловать в Palagram!\n\nВаш номер: " . fmt_num((string)$acc['num'])
+        . "\nВаш ник: @{$acc['nick']}\n\n";
+      send_welcome($chat, $acc, $prefix);
+      answer_cb($id, 'Номер выдан');
+      return;
+    }
+    if ((string)($acc['country'] ?? '') === $countryId) {
+      bot_send($chat, 'У вас уже номер ' . fmt_num((string)$acc['num']) . ' с этим кодом.', mainKeyboard());
+      answer_cb($id, 'Номер уже выбран');
+      return;
+    }
+    $kb = ['inline_keyboard' => [
+      [['text' => '✅ Да, сменить на +' . $c['cc'], 'callback_data' => 'ccok:' . $countryId]],
+      [['text' => 'Отмена', 'callback_data' => 'cancel']],
+    ]];
+    bot_send($chat, 'Сменить номер ' . fmt_num((string)$acc['num']) . ' на ' . $c['flag'] . ' +' . $c['cc'] . "?\nНик и данные сохранятся, старый номер перестанет работать.", $kb);
+    answer_cb($id);
+    return;
+  }
+  if (str_starts_with($data, 'ccok:')) {
+    $countryId = substr($data, 5);
+    $acc = acc_by_chat($chat);
+    if (!$acc) { ask_country($chat); answer_cb($id); return; }
+    if (!empty($acc['blocked'])) { answer_cb($id, 'Аккаунт заблокирован'); return; }
+    $new = reassign_number($acc, $countryId);
+    if (!$new) { bot_send($chat, 'Не удалось сменить номер. Попробуйте позже.'); answer_cb($id); return; }
+    $prefix = "✅ Номер изменён.\n\nВаш номер: " . fmt_num((string)$new['num']) . "\nВаш ник: @{$new['nick']}\n\n";
+    send_welcome($chat, $new, $prefix);
+    answer_cb($id, 'Номер изменён');
+    return;
+  }
+  if ($data === 'cancel') {
+    answer_cb($id, 'Отменено');
+    return;
+  }
+  if ($data === 'ccmenu') {
+    $acc = acc_by_chat($chat);
+    if (!$acc) { ask_country($chat); answer_cb($id); return; }
+    ask_country($chat, true);
+    answer_cb($id);
+    return;
+  }
   if ($data === 'me') {
     $acc = acc_by_chat($chat);
     if ($acc) bot_send($chat, account_card($acc), mainKeyboard());
