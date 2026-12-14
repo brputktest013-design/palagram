@@ -113,14 +113,6 @@ pub fn clear_login() {
 /* --------------------------- конфигурация --------------------------- */
 
 async fn load_config() -> Option<Config> {
-    if let Some(raw) = storage_get(CONFIG_KEY) {
-        if let Ok(config) = serde_json::from_str::<Config>(&raw) {
-            if config.valid() {
-                apply_api(&config);
-                return Some(config);
-            }
-        }
-    }
     if let Some(source) = crate::app::query_param("fb") {
         let text = if source.trim_start().starts_with('{') {
             Some(source)
@@ -134,23 +126,38 @@ async fn load_config() -> Option<Config> {
         if let Some(text) = text {
             if let Ok(config) = serde_json::from_str::<Config>(&text) {
                 if config.valid() {
+                    storage_set(CONFIG_KEY, &text);
                     apply_api(&config);
                     return Some(config);
                 }
             }
         }
     }
+    // Свежий конфиг важнее кэша: так адрес API и база обновляются
+    // без очистки данных приложения.
     let url = format!("firebase-config.json?v={}", js_sys::Date::now() as u64);
-    let response = Request::get(&url).send().await.ok()?;
-    if !response.ok() {
-        return None;
+    if let Ok(response) = Request::get(&url).send().await {
+        if response.ok() {
+            if let Ok(text) = response.text().await {
+                if let Ok(config) = serde_json::from_str::<Config>(&text) {
+                    if config.valid() {
+                        storage_set(CONFIG_KEY, &text);
+                        apply_api(&config);
+                        return Some(config);
+                    }
+                }
+            }
+        }
     }
-    let text = response.text().await.ok()?;
-    let config = serde_json::from_str::<Config>(&text)
-        .ok()
-        .filter(Config::valid)?;
-    apply_api(&config);
-    Some(config)
+    if let Some(raw) = storage_get(CONFIG_KEY) {
+        if let Ok(config) = serde_json::from_str::<Config>(&raw) {
+            if config.valid() {
+                apply_api(&config);
+                return Some(config);
+            }
+        }
+    }
+    None
 }
 
 fn apply_api(config: &Config) {

@@ -25,15 +25,46 @@ jobs:
         with:
           gradle-version: "8.9"
 
-      - name: Build debug APK
+      - name: Restore signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::error::Секрет ANDROID_KEYSTORE_BASE64 не задан"
+            exit 1
+          fi
+          echo "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/palagram.p12"
+
+      - name: Build signed APK
         working-directory: android
-        run: gradle :app:assembleDebug --no-daemon --stacktrace
+        env:
+          PALAGRAM_KEYSTORE: ${{ runner.temp }}/palagram.p12
+          PALAGRAM_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          PALAGRAM_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          PALAGRAM_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: >-
+          gradle :app:assembleRelease --no-daemon --stacktrace
+          -PpalagramVersionCode=${{ github.run_number }}
+          -PpalagramVersionName=1.0.${{ github.run_number }}
+
+      - name: OTA manifest
+        run: |
+          SHA=$(sha256sum android/app/build/outputs/apk/release/app-release.apk | cut -d' ' -f1)
+          cat > ota.json <<EOF
+          {
+            "versionCode": ${{ github.run_number }},
+            "versionName": "1.0.${{ github.run_number }}",
+            "apk": "https://github.com/${{ github.repository }}/releases/download/apk-latest/app-release.apk",
+            "sha256": "$SHA"
+          }
+          EOF
+          cat ota.json
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@v4
         with:
-          name: palagram-debug-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          name: palagram-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
           if-no-files-found: error
 
       - name: Publish latest APK
@@ -43,8 +74,11 @@ jobs:
           tag_name: apk-latest
           name: Palagram APK (latest)
           body: |
-            Свежая debug-сборка Palagram для Android.
-            Скачайте `app-debug.apk` ниже.
-          files: android/app/build/outputs/apk/debug/app-debug.apk
+            Свежая подписанная сборка Palagram для Android.
+            Версия: 1.0.${{ github.run_number }} (versionCode ${{ github.run_number }}).
+            Обновления приходят внутри приложения (OTA).
+          files: |
+            android/app/build/outputs/apk/release/app-release.apk
+            ota.json
           prerelease: true
           make_latest: false

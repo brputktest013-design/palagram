@@ -22,6 +22,7 @@ import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 class MainActivity : AppCompatActivity() {
     private lateinit var web: WebView
     private lateinit var swipe: SwipeRefreshLayout
+    private lateinit var ota: OtaUpdater
     private var fileCallback: ValueCallback<Array<Uri>>? = null
 
     private val filePicker = registerForActivityResult(
@@ -56,6 +57,7 @@ class MainActivity : AppCompatActivity() {
         swipe = findViewById(R.id.swipe)
         web = findViewById(R.id.web)
         swipe.setColorSchemeColors(Color.parseColor("#b98cff"))
+        ota = OtaUpdater(this)
 
         WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG)
         web.setBackgroundColor(Color.parseColor("#050506"))
@@ -69,7 +71,7 @@ class MainActivity : AppCompatActivity() {
             displayZoomControls = false
             mediaPlaybackRequiresUserGesture = false
             mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            userAgentString = "$userAgentString PalagramApp/1.0"
+            userAgentString = "$userAgentString PalagramApp/${BuildConfig.VERSION_NAME}"
         }
 
         web.webViewClient = object : WebViewClient() {
@@ -130,6 +132,12 @@ class MainActivity : AppCompatActivity() {
         } else {
             web.restoreState(savedInstanceState)
         }
+        web.postDelayed({ ota.check() }, 2_000)
+    }
+
+    override fun onResume() {
+        super.onResume()
+        if (::ota.isInitialized) ota.onResume()
     }
 
     private fun openExternal(uri: Uri) {
