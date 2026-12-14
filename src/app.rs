@@ -28,6 +28,7 @@ enum Modal {
     NewGroup(String),
     EditProfile,
     ChangeCode,
+    Gifts,
     ChatMenu(String),
     Profile(String),
     ConfirmClearChats,
@@ -72,8 +73,18 @@ fn ago(ts: f64) -> String {
 
 fn date_label(ts: f64) -> String {
     let months = [
-        "янв.", "февр.", "мар.", "апр.", "мая", "июн.", "июл.", "авг.", "сент.", "окт.",
-        "нояб.", "дек.",
+        "янв.",
+        "февр.",
+        "мар.",
+        "апр.",
+        "мая",
+        "июн.",
+        "июл.",
+        "авг.",
+        "сент.",
+        "окт.",
+        "нояб.",
+        "дек.",
     ];
     let d = js_sys::Date::new(&JsValue::from_f64(ts));
     let month = (d.get_month() as usize).min(11);
@@ -202,22 +213,25 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         .and_then(Value::as_f64)
         .map(|seconds| seconds * 1000.0)
         .unwrap_or_else(now_ms);
+    let balance = account.get("bal").and_then(Value::as_u64).unwrap_or(0);
+    let pid = account
+        .get("pid")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
     let owner = nick.eq_ignore_ascii_case(OWNER);
     let secret = format!("bot:{num}");
 
     ctx.state.update(|s| {
-        let user = s
-            .users
-            .entry(nick.clone())
-            .or_insert_with(|| User {
-                n: nick.clone(),
-                dn: display.clone(),
-                h: code_hash(&nick, &secret),
-                ts: created,
-                hue: hue(&nick),
-                seen: now_ms(),
-                ..Default::default()
-            });
+        let user = s.users.entry(nick.clone()).or_insert_with(|| User {
+            n: nick.clone(),
+            dn: display.clone(),
+            h: code_hash(&nick, &secret),
+            ts: created,
+            hue: hue(&nick),
+            seen: now_ms(),
+            ..Default::default()
+        });
         user.dn = display.clone();
         if user.h.is_empty() {
             user.h = code_hash(&nick, &secret);
@@ -228,6 +242,10 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         user.rank = if owner { 10 } else { rank };
         user.ver = verified || owner;
         user.prem = premium || owner;
+        user.bal = balance;
+        if !pid.is_empty() {
+            user.pid = pid.clone();
+        }
         if owner && user.bio.is_empty() {
             user.bio = "Создатель Palagram. Пишу на Rust и делаю интерфейсы.".into();
         }
@@ -426,23 +444,44 @@ fn is_online(user: &User) -> bool {
 }
 
 fn profile_id(name: &str) -> String {
-    let hash = code_hash(name, "id");
-    let value = u64::from_str_radix(&hash, 16).unwrap_or(0) % 1_000_000_000;
-    format!("{value:09}")
+    crate::model::pid(name)
+}
+
+fn grams_label(value: u64) -> String {
+    let n = value % 100;
+    if (11..=14).contains(&n) {
+        return format!("{value} грамм");
+    }
+    match value % 10 {
+        1 => format!("{value} грамм"),
+        2..=4 => format!("{value} грамма"),
+        _ => format!("{value} грамм"),
+    }
+}
+
+fn gift_art(img: &str, emoji: &str, class: &str) -> AnyView {
+    let class = class.to_string();
+    if img.trim().is_empty() {
+        let emoji = if emoji.trim().is_empty() {
+            "🎁".to_string()
+        } else {
+            emoji.to_string()
+        };
+        view! { <div class=class><span>{emoji}</span></div> }.into_any()
+    } else {
+        let src = img.to_string();
+        view! { <div class=class><img src=src alt="" loading="lazy"/></div> }.into_any()
+    }
 }
 
 fn user_marks(user: Option<&User>, full: bool) -> AnyView {
     let mut marks: Vec<AnyView> = Vec::new();
     if let Some(user) = user {
         if user.ver {
-            marks.push(
-                view! { <span class="vbadge" title="Верифицирован">"✓"</span> }.into_any(),
-            );
+            marks.push(view! { <span class="vbadge" title="Верифицирован">"✓"</span> }.into_any());
         }
         if user.prem {
-            marks.push(
-                view! { <span class="pbadge" title="Premium">"★"</span> }.into_any(),
-            );
+            marks.push(view! { <span class="pbadge" title="Premium">"★"</span> }.into_any());
         }
         if user.bot {
             marks.push(view! { <span class="botbadge">"BOT"</span> }.into_any());
@@ -459,9 +498,7 @@ fn rich_text(text: &str) -> AnyView {
             nodes.push(view! { " " }.into_any());
         }
         if word.starts_with('#') || word.starts_with('@') {
-            nodes.push(
-                view! { <span class="tag">{word.to_string()}</span> }.into_any(),
-            );
+            nodes.push(view! { <span class="tag">{word.to_string()}</span> }.into_any());
         } else {
             nodes.push(view! { {word.to_string()} }.into_any());
         }
@@ -494,9 +531,8 @@ pub fn app_root() -> impl IntoView {
     );
     let open_chat = RwSignal::new(None::<String>);
     if let Some(chat) = query_param("chat") {
-        let exists = state.with_untracked(|s| {
-            s.users.contains_key(&chat) || s.groups.contains_key(&chat)
-        });
+        let exists =
+            state.with_untracked(|s| s.users.contains_key(&chat) || s.groups.contains_key(&chat));
         if exists && me.get_untracked().is_some() {
             open_chat.set(Some(chat));
         }
@@ -513,6 +549,32 @@ pub fn app_root() -> impl IntoView {
     };
     provide_context(ctx);
     crate::firebase::start(state, me);
+
+    Effect::new(move |_| {
+        let Some(nick) = me.get() else {
+            return;
+        };
+        spawn_local(async move {
+            if let Ok(value) = api_call("account", json!({ "nick": nick })).await {
+                if let Some(account) = value.get("account") {
+                    let bal = account.get("bal").and_then(Value::as_u64).unwrap_or(0);
+                    let pid = account
+                        .get("pid")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .to_string();
+                    state.update(|s| {
+                        if let Some(user) = s.users.get_mut(&nick) {
+                            user.bal = bal;
+                            if !pid.is_empty() {
+                                user.pid = pid;
+                            }
+                        }
+                    });
+                }
+            }
+        });
+    });
 
     Effect::new(move |_| {
         state.track();
@@ -747,12 +809,8 @@ fn Main() -> impl IntoView {
 fn NavBar() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let unread = move || {
-        ctx.state.with(|s| {
-            ctx.me
-                .get()
-                .map(|me| s.total_unread(&me))
-                .unwrap_or(0)
-        })
+        ctx.state
+            .with(|s| ctx.me.get().map(|me| s.total_unread(&me)).unwrap_or(0))
     };
     let tabs = [
         ("feed", "Лента", 0u8),
@@ -1371,12 +1429,19 @@ fn ChatsPage() -> impl IntoView {
     let editing = RwSignal::new(false);
 
     let rows = move || {
-        let q = query.get().trim().to_lowercase().trim_start_matches('@').to_string();
+        let q = query
+            .get()
+            .trim()
+            .to_lowercase()
+            .trim_start_matches('@')
+            .to_string();
         let mut list = peer_rows(ctx);
         if !q.is_empty() {
             list.retain(|row| {
                 row.name.to_lowercase().contains(&q)
-                    || ctx.state.with(|s| s.display(&row.name).to_lowercase().contains(&q))
+                    || ctx
+                        .state
+                        .with(|s| s.display(&row.name).to_lowercase().contains(&q))
             });
         }
         list
@@ -1386,7 +1451,12 @@ fn ChatsPage() -> impl IntoView {
         let Some(me) = ctx.me.get() else {
             return Vec::new();
         };
-        let q = query.get().trim().to_lowercase().trim_start_matches('@').to_string();
+        let q = query
+            .get()
+            .trim()
+            .to_lowercase()
+            .trim_start_matches('@')
+            .to_string();
         if q.is_empty() {
             return Vec::new();
         }
@@ -1397,8 +1467,7 @@ fn ChatsPage() -> impl IntoView {
                 .filter(|u| {
                     u.n != me
                         && !peers.contains(&u.n)
-                        && (u.n.to_lowercase().contains(&q)
-                            || u.dn.to_lowercase().contains(&q))
+                        && (u.n.to_lowercase().contains(&q) || u.dn.to_lowercase().contains(&q))
                 })
                 .map(|u| u.n.clone())
                 .collect::<Vec<_>>()
@@ -1605,10 +1674,7 @@ fn ChatView(name: String) -> impl IntoView {
     let message_count = {
         let me = me.clone();
         let chat = chat.clone();
-        move || {
-            ctx.state
-                .with(|s| s.messages(&me, &chat).len())
-        }
+        move || ctx.state.with(|s| s.messages(&me, &chat).len())
     };
 
     Effect::new(move |_| {
@@ -1834,7 +1900,9 @@ fn message_view(ctx: Ctx, me: &str, chat: &str, message: Msg) -> AnyView {
     let own = message.f == me;
     let group = ctx.state.with(|s| s.is_group(chat));
     let sender = ctx.state.with(|s| s.display(&message.f));
-    let sender_hue = ctx.state.with(|s| s.users.get(&message.f).map(|u| u.hue).unwrap_or(0));
+    let sender_hue = ctx
+        .state
+        .with(|s| s.users.get(&message.f).map(|u| u.hue).unwrap_or(0));
     let tick = if own {
         if !group && !message.rd {
             " ✓"
@@ -1911,7 +1979,10 @@ fn ProfilePage() -> impl IntoView {
 #[component]
 fn ProfileBody(me: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
-    let user = ctx.state.with(|s| s.users.get(&me).cloned()).unwrap_or_default();
+    let user = ctx
+        .state
+        .with(|s| s.users.get(&me).cloned())
+        .unwrap_or_default();
     let followers = ctx
         .state
         .with(|s| s.users.values().filter(|u| u.fol.contains(&me)).count());
@@ -1925,8 +1996,13 @@ fn ProfileBody(me: String) -> impl IntoView {
     });
     let handle = me.clone();
     let handle_copy = me.clone();
-    let id = profile_id(&me);
+    let id = if user.pid.is_empty() {
+        profile_id(&me)
+    } else {
+        user.pid.clone()
+    };
     let id_copy = id.clone();
+    let bal_me = me.clone();
     let own = me.clone();
 
     view! {
@@ -2010,6 +2086,22 @@ fn ProfileBody(me: String) -> impl IntoView {
                             {icon("copy", 15, false)}
                         </button>
                     </div>
+                    <div class="irow">
+                        <div>
+                            <b>
+                                {move || {
+                                    ctx.state
+                                        .with(|s| {
+                                            s.users
+                                                .get(&bal_me)
+                                                .map(|user| grams_label(user.bal))
+                                                .unwrap_or_else(|| "0 грамм".into())
+                                        })
+                                }}
+                            </b>
+                            <span class="mut2">"Баланс · граммы"</span>
+                        </div>
+                    </div>
                     {if !user.bio.is_empty() {
                         view! {
                             <div class="irow">
@@ -2073,6 +2165,49 @@ fn ProfileBody(me: String) -> impl IntoView {
                             ().into_any()
                         }}
                     </div>
+                </div>
+                <div class="card" style="margin-top:14px">
+                    <div class="cap2">
+                        "Подарки "
+                        <span class="mut2">
+                            {move || ctx.state.with(|s| s.my_gifts.len())}
+                        </span>
+                    </div>
+                    {move || {
+                        let gifts = ctx.state.with(|s| s.my_gifts.clone());
+                        if gifts.is_empty() {
+                            view! {
+                                <div class="gft-empty">
+                                    "Пока нет подарков. Их выдаёт администратор в «Дропе подарков»."
+                                </div>
+                            }
+                            .into_any()
+                        } else {
+                            view! {
+                                <div class="gft-row">
+                                    {gifts
+                                        .into_iter()
+                                        .map(|gift| {
+                                            view! {
+                                                <div class="gft-mini" title=gift.n.clone()>
+                                                    {gift_art(&gift.img, &gift.e, "gft-art")}
+                                                    <span>{gift.n.clone()}</span>
+                                                </div>
+                                            }
+                                        })
+                                        .collect_view()}
+                                </div>
+                            }
+                            .into_any()
+                        }
+                    }}
+                    <button
+                        class="rw"
+                        on:click=move |_| ctx.modal.set(Some(Modal::Gifts))
+                    >
+                        <i class="ri" style="--c:#ffd166">"🎁"</i>
+                        <span>"Все подарки"<small>"Каталог и моя коллекция"</small></span>
+                    </button>
                 </div>
                 <div class="cap">"ЗАКЛАДКИ"</div>
                 <div id="posts2">
@@ -2243,7 +2378,10 @@ fn SettingsPage() -> impl IntoView {
 #[component]
 fn SettingsBody(me: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
-    let user = ctx.state.with(|s| s.users.get(&me).cloned()).unwrap_or_default();
+    let user = ctx
+        .state
+        .with(|s| s.users.get(&me).cloned())
+        .unwrap_or_default();
     let owners_bots = ctx.state.with(|s| {
         s.users
             .values()
@@ -2474,6 +2612,26 @@ fn SettingsBody(me: String) -> impl IntoView {
                 </button>
             </div>
 
+            <div class="cap">"ПОДАРКИ"</div>
+            <div class="card">
+                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::Gifts))>
+                    <i class="ri" style="--c:#ffd166">"🎁"</i>
+                    <span>
+                        "Мои подарки"
+                        <small>
+                            {move || {
+                                let count = ctx.state.with(|s| s.my_gifts.len());
+                                if count == 0 {
+                                    "Пока пусто — подарки выдаёт администратор".to_string()
+                                } else {
+                                    format!("{} {}", count, plural(count, "подарок", "подарка", "подарков"))
+                                }
+                            }}
+                        </small>
+                    </span>
+                </button>
+            </div>
+
             <div class="cap">"АККАУНТ"</div>
             <div class="card">
                 <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::EditProfile))>
@@ -2551,6 +2709,7 @@ fn ModalHost() -> impl IntoView {
                                 }
                                 Modal::EditProfile => view! { <EditProfileModal/> }.into_any(),
                                 Modal::ChangeCode => view! { <ChangeCodeModal/> }.into_any(),
+                                Modal::Gifts => view! { <GiftsModal/> }.into_any(),
                                 Modal::ChatMenu(name) => {
                                     view! { <ChatMenuModal name=name/> }.into_any()
                                 }
@@ -2583,6 +2742,93 @@ fn ModalHead(title: &'static str) -> impl IntoView {
             <button class="ib" aria-label="Закрыть" on:click=move |_| ctx.modal.set(None)>
                 {icon("x", 18, false)}
             </button>
+        </div>
+    }
+}
+
+#[component]
+fn GiftsModal() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    view! {
+        <div class="mp">
+            <ModalHead title="Подарки"/>
+            {move || {
+                let state = ctx.state.get();
+                let mine = state.my_gifts.clone();
+                let owned: Vec<String> = mine.iter().map(|gift| gift.id.clone()).collect();
+                let mut catalog: Vec<Gift> = state
+                    .gifts
+                    .values()
+                    .filter(|gift| gift.live)
+                    .cloned()
+                    .collect();
+                catalog.sort_by(|a, b| {
+                    b.ts.partial_cmp(&a.ts)
+                        .unwrap_or(std::cmp::Ordering::Equal)
+                });
+                view! {
+                    <div class="gft-sec">"Мои подарки"</div>
+                    {if mine.is_empty() {
+                        view! {
+                            <div class="gft-empty">
+                                "Пока пусто. Подарки выдаёт администратор в панели Palagram."
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        view! {
+                            <div class="gft-grid">
+                                {mine
+                                    .into_iter()
+                                    .map(|gift| {
+                                        view! {
+                                            <div class="gft-card on">
+                                                {gift_art(&gift.img, &gift.e, "gft-art")}
+                                                <b>{gift.n.clone()}</b>
+                                                <small>"получен"</small>
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </div>
+                        }
+                        .into_any()
+                    }}
+                    <div class="gft-sec">"Каталог"</div>
+                    <div class="mut2" style="margin-bottom:10px">
+                        "Здесь видно, какие подарки уже выложены в Palagram. Выдаёт их администратор."
+                    </div>
+                    {if catalog.is_empty() {
+                        view! {
+                            <div class="gft-empty">
+                                "Каталог пока пуст. Администратор добавит подарки в разделе «Дроп подарков»."
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        view! {
+                            <div class="gft-grid">
+                                {catalog
+                                    .into_iter()
+                                    .map(|gift| {
+                                        let has = owned.iter().any(|id| id == &gift.id);
+                                        view! {
+                                            <div class=if has { "gft-card on" } else { "gft-card" }>
+                                                {gift_art(&gift.img, &gift.e, "gft-art")}
+                                                <b>{gift.n.clone()}</b>
+                                                <small>
+                                                    {if has { "у вас есть" } else { "в каталоге" }}
+                                                </small>
+                                            </div>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </div>
+                        }
+                        .into_any()
+                    }}
+                }
+            }}
         </div>
     }
 }
@@ -2629,7 +2875,11 @@ fn NewChatModal() -> impl IntoView {
 fn NewGroupModal(kind: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let channel = kind == "c";
-    let title = if channel { "Новый канал" } else { "Новая группа" };
+    let title = if channel {
+        "Новый канал"
+    } else {
+        "Новая группа"
+    };
     let name = RwSignal::new(String::new());
     let desc = RwSignal::new(String::new());
     let hue_value = RwSignal::new(190u16);
@@ -2692,7 +2942,14 @@ fn NewGroupModal(kind: String) -> impl IntoView {
         });
         ctx.modal.set(None);
         open_chat(ctx, &id);
-        show_toast(ctx, if channel { "Канал создан" } else { "Группа создана" });
+        show_toast(
+            ctx,
+            if channel {
+                "Канал создан"
+            } else {
+                "Группа создана"
+            },
+        );
     };
 
     view! {
@@ -2777,7 +3034,10 @@ fn NewGroupModal(kind: String) -> impl IntoView {
 fn EditProfileModal() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let me = ctx.me.get_untracked().unwrap_or_default();
-    let user = ctx.state.with(|s| s.users.get(&me).cloned()).unwrap_or_default();
+    let user = ctx
+        .state
+        .with(|s| s.users.get(&me).cloned())
+        .unwrap_or_default();
     let name = RwSignal::new(user.dn.clone());
     let bio = RwSignal::new(user.bio.clone());
     let hue_value = RwSignal::new(user.hue);
@@ -3020,7 +3280,10 @@ fn ProfileModal(name: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let me = ctx.me.get_untracked().unwrap_or_default();
     let own = name == me;
-    let user = ctx.state.with(|s| s.users.get(&name).cloned()).unwrap_or_default();
+    let user = ctx
+        .state
+        .with(|s| s.users.get(&name).cloned())
+        .unwrap_or_default();
     let handle = name.clone();
     let handle_copy = name.clone();
     let follow_name = name.clone();
@@ -3030,7 +3293,11 @@ fn ProfileModal(name: String) -> impl IntoView {
     let me_follow = me.clone();
     let me_mute = me.clone();
     let me_block = me.clone();
-    let id = profile_id(&name);
+    let id = if user.pid.is_empty() {
+        profile_id(&name)
+    } else {
+        user.pid.clone()
+    };
     let id_copy = id.clone();
     let created = date_label(user.ts);
     let followers = ctx

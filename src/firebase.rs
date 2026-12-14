@@ -14,12 +14,22 @@ use serde_json::{json, Value};
 use std::collections::HashMap;
 use wasm_bindgen::JsValue;
 
-use crate::model::{AppState, Msg, Post, User};
+use crate::model::{AppState, Gift, GiftClaim, Msg, Post, User};
 
 const CONFIG_KEY: &str = "palagram_fb_config";
 const AUTH_KEY: &str = "palagram_fb_auth";
 const CREDS_KEY: &str = "palagram_fb_creds";
 const SENT_KEY: &str = "palagram_fb_sent";
+
+#[derive(Clone, Debug, Default, Deserialize)]
+struct AccountMirror {
+    #[serde(default)]
+    bal: u64,
+    #[serde(default)]
+    pid: String,
+    #[serde(default)]
+    nick: String,
+}
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Config {
@@ -211,10 +221,7 @@ async fn token_refresh(config: &Config, refresh: &str) -> Result<Auth, String> {
         "https://securetoken.googleapis.com/v1/token?key={}",
         enc(&config.api_key)
     );
-    let body = format!(
-        "grant_type=refresh_token&refresh_token={}",
-        enc(refresh)
-    );
+    let body = format!("grant_type=refresh_token&refresh_token={}", enc(refresh));
     let request = Request::post(&url)
         .header("Content-Type", "application/x-www-form-urlencoded")
         .body(body)
@@ -222,7 +229,11 @@ async fn token_refresh(config: &Config, refresh: &str) -> Result<Auth, String> {
     let value = send(request).await?;
     let expires = value
         .get("expires_in")
-        .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .or_else(|| v.as_f64())
+        })
         .unwrap_or(3600.0);
     Ok(Auth {
         id_token: text_field(&value, "id_token"),
@@ -274,7 +285,11 @@ async fn sign_up_unknown(config: &Config) -> Result<Auth, String> {
 fn auth_from_idp(value: &Value) -> Auth {
     let expires = value
         .get("expiresIn")
-        .and_then(|v| v.as_str().and_then(|s| s.parse::<f64>().ok()).or_else(|| v.as_f64()))
+        .and_then(|v| {
+            v.as_str()
+                .and_then(|s| s.parse::<f64>().ok())
+                .or_else(|| v.as_f64())
+        })
         .unwrap_or(3600.0);
     Auth {
         id_token: text_field(value, "idToken"),
@@ -286,7 +301,11 @@ fn auth_from_idp(value: &Value) -> Auth {
 }
 
 fn text_field(value: &Value, key: &str) -> String {
-    value.get(key).and_then(Value::as_str).unwrap_or("").to_string()
+    value
+        .get(key)
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string()
 }
 
 async fn ensure_auth(config: &Config) -> Result<Auth, String> {
@@ -511,11 +530,7 @@ async fn put_rtdb(
     Ok(())
 }
 
-async fn sync_rtdb(
-    state: RwSignal<AppState>,
-    me: &str,
-    config: &Config,
-) -> Result<(), String> {
+async fn sync_rtdb(state: RwSignal<AppState>, me: &str, config: &Config) -> Result<(), String> {
     let base = config.database_url.trim_end_matches('/');
     let users: HashMap<String, User> = get_rtdb(&format!("{base}/palagram/users.json"))
         .await?
@@ -527,9 +542,52 @@ async fn sync_rtdb(
         get_rtdb(&format!("{base}/palagram/messages.json"))
             .await?
             .unwrap_or_default();
+    let mut gifts: HashMap<String, Gift> = get_rtdb(&format!("{base}/palagram/gifts.json"))
+        .await?
+        .unwrap_or_default();
+    for (id, gift) in gifts.iter_mut() {
+        if gift.id.is_empty() {
+            gift.id = id.clone();
+        }
+    }
+    let claims: HashMap<String, GiftClaim> =
+        get_rtdb(&format!("{base}/palagram/gift_claims/{}.json", enc(me)))
+            .await?
+            .unwrap_or_default();
+    let mut my_gifts: Vec<GiftClaim> = claims
+        .into_iter()
+        .map(|(id, mut claim)| {
+            if claim.id.is_empty() {
+                claim.id = id;
+            }
+            claim
+        })
+        .collect();
+    my_gifts.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+    let balances: HashMap<String, AccountMirror> =
+        get_rtdb(&format!("{base}/palagram/accounts.json"))
+            .await?
+            .unwrap_or_default();
 
     state.update(|s| {
+        s.gifts = gifts;
+        s.my_gifts = my_gifts;
         merge_users(s, me, users.into_values().collect());
+        let mirrors: HashMap<String, AccountMirror> = balances
+            .into_values()
+            .filter_map(|mirror| {
+                let nick = mirror.nick.trim().to_lowercase();
+                (!nick.is_empty()).then_some((nick, mirror))
+            })
+            .collect();
+        for user in s.users.values_mut() {
+            if let Some(mirror) = mirrors.get(&user.n.to_lowercase()) {
+                user.bal = mirror.bal;
+                if !mirror.pid.is_empty() {
+                    user.pid = mirror.pid.clone();
+                }
+            }
+        }
         merge_posts(s, posts.into_values().collect());
         let mut flat = Vec::new();
         for (hex_chat, list) in messages {
@@ -565,8 +623,7 @@ async fn sync_rtdb(
         .await?;
     }
     for (chat, messages) in snapshot.msgs.iter() {
-        let mine = chat.starts_with('#')
-            || chat.split('|').any(|part| part == me);
+        let mine = chat.starts_with('#') || chat.split('|').any(|part| part == me);
         if !mine {
             continue;
         }
@@ -599,7 +656,10 @@ fn unhex(value: &str) -> Option<String> {
 
 fn parse_docs<T: for<'de> Deserialize<'de>>(docs: &[Value]) -> Vec<T> {
     docs.iter()
-        .filter_map(|doc| doc.pointer("/fields/json/stringValue").and_then(Value::as_str))
+        .filter_map(|doc| {
+            doc.pointer("/fields/json/stringValue")
+                .and_then(Value::as_str)
+        })
         .filter_map(|raw| serde_json::from_str::<T>(raw).ok())
         .collect()
 }
@@ -686,7 +746,9 @@ fn merge_posts(state: &mut AppState, remote: Vec<Post>) {
             state.feed.push(post);
         }
     }
-    state.feed.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+    state
+        .feed
+        .sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
 }
 
 fn merge_messages(state: &mut AppState, remote: Vec<(String, Msg)>) {
@@ -763,10 +825,7 @@ async fn push_all(
         }
     }
     for (chat, messages) in snapshot.msgs.iter() {
-        let mine = chat.starts_with('#')
-            || chat
-                .split('|')
-                .any(|part| part == me);
+        let mine = chat.starts_with('#') || chat.split('|').any(|part| part == me);
         if !mine {
             continue;
         }

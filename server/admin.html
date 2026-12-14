@@ -88,6 +88,22 @@ a{color:var(--ac);text-decoration:none}
 .event{font-size:12px;line-height:1.4;color:var(--mut);padding-bottom:8px;border-bottom:1px solid rgba(255,255,255,.05)}
 .event b{color:var(--tx);font-weight:600}
 textarea.fld{resize:vertical;min-height:92px}
+/* gifts */
+.gifts{display:flex;flex-direction:column;gap:8px;max-height:360px;overflow:auto}
+.gift{display:flex;align-items:center;gap:10px;padding:10px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid transparent}
+.gift .em{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:rgba(255,255,255,.07);font-size:22px;flex:none;overflow:hidden}
+.gift .em img{width:100%;height:100%;object-fit:contain;padding:3px}
+.gift .gi{flex:1;min-width:0}
+.gift .gi b{display:block;font-size:13px}
+.gift .gi small{display:block;color:var(--mut);font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gift .ga{display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end}
+/* lots */
+.lots{display:flex;flex-direction:column;gap:8px;max-height:380px;overflow:auto}
+.lot{display:flex;align-items:center;gap:8px;padding:9px 10px;border-radius:14px;background:rgba(255,255,255,.04)}
+.lot .lv{flex:1;min-width:0;font-size:13px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.lot .lw{flex:none;font-size:11px;color:var(--mut);margin-left:2px}
+.lot .lp{width:82px;padding:7px 9px!important;text-align:right}
+.lot .lb2{font-size:10px;color:var(--mut)}
 /* modal */
 .overlay{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.62);backdrop-filter:blur(10px);display:flex;align-items:flex-end;justify-content:center;padding:0}
 @media(min-width:700px){.overlay{align-items:center;padding:24px}}
@@ -106,6 +122,7 @@ textarea.fld{resize:vertical;min-height:92px}
 .toast.show{opacity:1;transform:translate(-50%,0)}
 .loading{opacity:.5;pointer-events:none}
 </style>
+<script src="lottie.min.js"></script>
 </head>
 <body>
 <div id="app"></div>
@@ -117,12 +134,17 @@ textarea.fld{resize:vertical;min-height:92px}
   const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
   let token = sessionStorage.getItem('palagram_admin_token') || '';
   let bot = '';
+  let adminInfo = null;
+  const FB = 'https://cord-c67ca-default-rtdb.firebaseio.com';
+  const giftState = { gifts: {}, users: [] };
   let stats = null;
   let webhook = null;
   let users = [];
   let page = 1, pages = 1, total = 0, query = '';
   let current = null, currentCode = null;
   let events = [];
+  let lotsState = { numbers: [], nicks: [] };
+  let currency = 'граммы';
 
   const toast = (text) => {
     const el = $('#toast');
@@ -162,9 +184,432 @@ textarea.fld{resize:vertical;min-height:92px}
       wait: `Подождите ${j.wait || 10} сек.`,
       token: 'Токен не настроен',
       send: 'Telegram не принял сообщение',
+      admin_name: 'Имя: 2–20 символов, буквы, цифры, пробел, дефис или _',
+      admin_pass: 'Пароль: минимум 6 символов',
+      admin_busy: 'Такое имя уже занято',
+      admin_owner: 'Главного администратора изменить нельзя',
+      num: 'Номер: 1–15 цифр, не только нули',
+      num_busy: 'Этот номер уже занят',
+      no_numbers: 'Не удалось сгенерировать номер',
+      exists: 'Такой лот уже есть',
+      lot_not_found: 'Лот не найден',
+      lot_taken: 'Лот уже выдан',
+      chat: 'Telegram ID: от 5 до 20 цифр',
+      balance: 'Баланс: целое число от 0',
+      upload_type: 'Нужна картинка WebP, PNG или JPEG',
+      upload_size: 'Картинка больше 1,5 МБ',
+      upload_write: 'Сервер не смог сохранить картинку',
       unknown: 'Неизвестное действие',
     };
     return map[j.err] || j.err || 'Ошибка';
+  }
+
+  /* ---------------- Firebase: каталог и выдачи подарков ---------------- */
+
+  const fbUrl = (path) => `${FB}/palagram/${path}.json`;
+
+  async function fbGet(path, query = '') {
+    const res = await fetch(fbUrl(path) + query);
+    if (!res.ok) throw new Error('Firebase: HTTP ' + res.status);
+    const text = await res.text();
+    return text ? JSON.parse(text) : null;
+  }
+
+  async function fbPut(path, value) {
+    const res = await fetch(fbUrl(path), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(value),
+    });
+    if (!res.ok) throw new Error('Firebase: HTTP ' + res.status);
+    return res.json().catch(() => null);
+  }
+
+  async function fbDelete(path) {
+    const res = await fetch(fbUrl(path), { method: 'DELETE' });
+    if (!res.ok) throw new Error('Firebase: HTTP ' + res.status);
+    return true;
+  }
+
+  const gifts = () => Object.entries(giftState.gifts || {}).map(([id, gift]) => ({ id, ...gift }));
+
+  async function loadGifts() {
+    const list = $('#giftList');
+    if (!list) return;
+    list.innerHTML = '<div class="empty">Загрузка…</div>';
+    try {
+      const [raw, users] = await Promise.all([
+        fbGet('gifts'),
+        fbGet('users', '?shallow=true').catch(() => null),
+      ]);
+      giftState.gifts = raw && typeof raw === 'object' ? raw : {};
+      giftState.users = users && typeof users === 'object' ? Object.keys(users) : [];
+      renderGifts();
+    } catch (e) {
+      list.innerHTML = `<div class="empty">Не удалось прочитать Firebase: ${esc(e.message)}</div>`;
+    }
+  }
+
+  function renderGifts() {
+    const list = $('#giftList');
+    if (!list) return;
+    const all = gifts().sort((a, b) => (b.ts || 0) - (a.ts || 0));
+    if (!all.length) {
+      list.innerHTML = '<div class="empty">Каталог пуст. Добавьте подарок или 12 стандартных.</div>';
+    } else {
+      list.innerHTML = all.map(g => `
+        <div class="gift">
+          <span class="em">${g.img ? `<img src="${esc(g.img)}" alt="">` : esc(g.e || '🎁')}</span>
+          <span class="gi"><b>${esc(g.n || g.id)}</b><small>${g.live ? 'выложен' : 'черновик'} · ${g.p || 0} ${esc(currency)} · ${esc(g.id)}</small></span>
+          <span class="ga">
+            <button class="btn ghost sm" data-toggle="${esc(g.id)}">${g.live ? 'Скрыть' : 'Выложить'}</button>
+            <button class="btn dg sm" data-del="${esc(g.id)}">✕</button>
+          </span>
+        </div>`).join('');
+      list.querySelectorAll('[data-toggle]').forEach(b => b.onclick = () => toggleGift(b.dataset.toggle));
+      list.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteGift(b.dataset.del));
+    }
+    const pick = $('#giftPick');
+    if (pick) {
+      pick.innerHTML = all.map(g => `<option value="${esc(g.id)}">${esc((g.e || '🎁') + ' ' + (g.n || g.id))}</option>`).join('');
+    }
+    const dl = $('#giftUsers');
+    if (dl) dl.innerHTML = giftState.users.map(u => `<option value="${esc(u)}"></option>`).join('');
+  }
+
+  async function addGift() {
+    const name = $('#giftName').value.trim();
+    if (!name) return toast('Введите название подарка');
+    const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+    const gift = {
+      id,
+      e: $('#giftEmoji').value.trim() || '🎁',
+      n: name.slice(0, 40),
+      img: '',
+      p: Math.max(0, Math.trunc(+$('#giftPrice').value || 0)),
+      live: $('#giftLive').value === '1',
+      ts: Date.now(),
+    };
+    try {
+      await fbPut('gifts/' + id, gift);
+      $('#giftName').value = '';
+      toast('Подарок добавлен');
+      await loadGifts();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function seedGifts() {
+    const seed = [
+      ['g_heart', '💝', 'Сердце', 'gifts/g_heart.webp', 20],
+      ['g_bear', '🧸', 'Мишка', 'gifts/g_bear.webp', 20],
+      ['g_bearw', '☃️', 'Мишка-снеговик', 'gifts/g_bearw.webp', 40],
+      ['g_bearc', '🎄', 'Новогодний мишка', 'gifts/g_bearc.webp', 60],
+      ['g_gift', '🎁', 'Подарок', 'gifts/g_gift.webp', 20],
+      ['g_rose', '🌹', 'Роза', 'gifts/g_rose.webp', 40],
+      ['g_cake', '🎂', 'Торт', 'gifts/g_cake.webp', 40],
+      ['g_bouquet', '💐', 'Букет', 'gifts/g_bouquet.webp', 40],
+      ['g_rocket', '🚀', 'Ракета', 'gifts/g_rocket.webp', 40],
+      ['g_champ', '🍾', 'Шампанское', 'gifts/g_champ.webp', 40],
+      ['g_ice', '🍨', 'Мороженое', 'gifts/g_ice.webp', 40],
+      ['g_ring', '💍', 'Кольцо', 'gifts/g_ring.webp', 60],
+      ['g_diamond', '💎', 'Алмаз', 'gifts/g_diamond.webp', 60],
+      ['g_trophy', '🏆', 'Кубок', 'gifts/g_trophy.webp', 60],
+    ];
+    let added = 0;
+    try {
+      for (const [id, e, n, img, p] of seed) {
+        if (giftState.gifts[id]) continue;
+        await fbPut('gifts/' + id, { id, e, n, img, p, live: true, ts: Date.now() });
+        added++;
+      }
+      toast(added ? `Добавлено: ${added}` : 'Стандартные подарки уже есть');
+      await loadGifts();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function toggleGift(id) {
+    const gift = giftState.gifts[id];
+    if (!gift) return;
+    try {
+      await fbPut('gifts/' + id + '/live', !gift.live);
+      await loadGifts();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function deleteGift(id) {
+    if (!confirm('Удалить подарок из каталога? Уже выданные подарки останутся у пользователей.')) return;
+    try {
+      await fbDelete('gifts/' + id);
+      toast('Удалён');
+      await loadGifts();
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ---------------- импорт ZIP: TGS и картинки ---------------- */
+
+  async function zPipe(bytes, stream) {
+    return new Uint8Array(await new Response(new Blob([bytes]).stream().pipeThrough(stream)).arrayBuffer());
+  }
+
+  async function unzip(buffer) {
+    const u = new Uint8Array(buffer), dv = new DataView(buffer);
+    let end = -1;
+    for (let i = u.length - 22; i >= Math.max(0, u.length - 65558); i--) {
+      if (dv.getUint32(i, true) === 0x06054b50) { end = i; break; }
+    }
+    if (end < 0) throw new Error('Это не ZIP-архив');
+    const count = dv.getUint16(end + 10, true);
+    let p = dv.getUint32(end + 16, true);
+    const out = [], td = new TextDecoder();
+    for (let i = 0; i < count; i++) {
+      if (dv.getUint32(p, true) !== 0x02014b50) break;
+      const method = dv.getUint16(p + 10, true);
+      const compressed = dv.getUint32(p + 20, true);
+      const nameLen = dv.getUint16(p + 28, true);
+      const extraLen = dv.getUint16(p + 30, true);
+      const commentLen = dv.getUint16(p + 32, true);
+      const local = dv.getUint32(p + 42, true);
+      const name = td.decode(u.subarray(p + 46, p + 46 + nameLen));
+      p += 46 + nameLen + extraLen + commentLen;
+      if (name.endsWith('/') || /(^|\/)(__MACOSX|\.)/.test(name)) continue;
+      if (!/\.(tgs|webp|png|jpe?g|gif)$/i.test(name)) continue;
+      const start = local + 30 + dv.getUint16(local + 26, true) + dv.getUint16(local + 28, true);
+      let raw = u.subarray(start, start + compressed);
+      if (method === 8) raw = await zPipe(raw, new DecompressionStream('deflate-raw'));
+      else if (method !== 0) continue;
+      out.push({ name: name.split('/').pop(), bytes: raw });
+    }
+    return out;
+  }
+
+  function imageToDataUrl(bytes, name) {
+    return new Promise((resolve, reject) => {
+      const mime = /\.png$/i.test(name) ? 'image/png'
+        : /\.jpe?g$/i.test(name) ? 'image/jpeg'
+        : /\.gif$/i.test(name) ? 'image/gif' : 'image/webp';
+      const url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const size = 360;
+          const scale = Math.min(1, size / Math.max(img.width || size, img.height || size));
+          const w = Math.max(1, Math.round((img.width || size) * scale));
+          const h = Math.max(1, Math.round((img.height || size) * scale));
+          const canvas = document.createElement('canvas');
+          canvas.width = w; canvas.height = h;
+          canvas.getContext('2d').drawImage(img, 0, 0, w, h);
+          resolve(canvas.toDataURL('image/webp', 0.88));
+        } catch (e) { reject(e); }
+        finally { URL.revokeObjectURL(url); }
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('Не удалось прочитать картинку')); };
+      img.src = url;
+    });
+  }
+
+  async function tgsToImage(bytes, name) {
+    if (!window.lottie) throw new Error('lottie.min.js не загрузился');
+    const json = JSON.parse(new TextDecoder().decode(await zPipe(bytes, new DecompressionStream('gzip'))));
+    if (!json || !json.layers) throw new Error('Повреждённый TGS');
+    const box = document.createElement('div');
+    box.style.cssText = 'position:fixed;left:-9999px;top:0;width:360px;height:360px;overflow:hidden';
+    document.body.appendChild(box);
+    try {
+      const anim = lottie.loadAnimation({
+        container: box,
+        renderer: 'canvas',
+        loop: false,
+        autoplay: false,
+        animationData: json,
+        rendererSettings: { preserveAspectRatio: 'xMidYMid meet', clearCanvas: true },
+      });
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('TGS не отрисовался')), 6000);
+        const done = () => { clearTimeout(timer); resolve(); };
+        if (anim.isLoaded) done();
+        else anim.addEventListener('DOMLoaded', done);
+      });
+      const frame = Math.max(0, Math.min(anim.totalFrames - 1, Math.round(anim.totalFrames * 0.25)));
+      anim.goToAndStop(frame, true);
+      await new Promise(r => setTimeout(r, 120));
+      const canvas = box.querySelector('canvas');
+      if (!canvas) throw new Error('Нет canvas');
+      const out = document.createElement('canvas');
+      out.width = 360; out.height = 360;
+      const ctx = out.getContext('2d');
+      const scale = Math.min(360 / canvas.width, 360 / canvas.height);
+      const w = canvas.width * scale, h = canvas.height * scale;
+      ctx.drawImage(canvas, (360 - w) / 2, (360 - h) / 2, w, h);
+      return out.toDataURL('image/webp', 0.9);
+    } finally {
+      box.remove();
+    }
+  }
+
+  async function uploadGiftImage(dataUrl, name) {
+    const j = await api('admin_gift_upload', { name, data: dataUrl });
+    if (!j.ok || !j.url) throw new Error('Сервер не сохранил картинку');
+    return new URL(j.url, location.href).href;
+  }
+
+  async function importZip() {
+    const input = $('#zipFile');
+    const status = $('#zipStatus');
+    const btn = $('#zipImport');
+    const file = input.files && input.files[0];
+    if (!file) return toast('Выберите ZIP-файл');
+    if (file.size > 12 * 1024 * 1024) return toast('ZIP больше 12 МБ');
+    btn.disabled = true;
+    try {
+      status.textContent = 'Читаю архив…';
+      const items = await unzip(await file.arrayBuffer());
+      if (!items.length) throw new Error('В архиве нет .tgs, .webp, .png или .jpg');
+      if (items.length > 40) throw new Error('Слишком много файлов: максимум 40');
+      const prefix = $('#zipName').value.trim();
+      const emoji = $('#zipEmoji').value.trim() || '🎁';
+      const price = Math.max(0, Math.trunc(+$('#zipPrice').value || 0));
+      const live = $('#zipLive').value === '1';
+      let made = 0, failed = 0;
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        status.textContent = `Обрабатываю ${i + 1} из ${items.length}: ${item.name}`;
+        try {
+          const base = item.name
+            .replace(/\.(tgs|webp|png|jpe?g|gif)$/i, '')
+            .replace(/[_-]+/g, ' ')
+            .replace(/\s+/g, ' ')
+            .trim() || 'Подарок';
+          const name = (prefix ? prefix + ' ' : '') + base;
+          const dataUrl = /\.tgs$/i.test(item.name)
+            ? await tgsToImage(item.bytes, item.name)
+            : await imageToDataUrl(item.bytes, item.name);
+          const img = await uploadGiftImage(dataUrl, name);
+          const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+          await fbPut('gifts/' + id, {
+            id,
+            e: emoji,
+            n: name.slice(0, 40),
+            img,
+            p: price,
+            live,
+            ts: Date.now(),
+          });
+          made++;
+        } catch (e) {
+          failed++;
+          console.warn('ZIP:', item.name, e);
+        }
+      }
+      status.textContent = `Готово: ${made}${failed ? `, ошибок: ${failed}` : ''}. Картинки сохранены на сервере.`;
+      toast(`Импортировано: ${made}${failed ? `, ошибок: ${failed}` : ''}`);
+      input.value = '';
+      await loadGifts();
+    } catch (e) {
+      status.textContent = e.message;
+      toast(e.message);
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function giftNick() {
+    const nick = ($('#giftUser').value || '').trim().replace(/^@/, '').toLowerCase();
+    if (!/^[a-z0-9_]{3,20}$/.test(nick)) {
+      toast('Ник: 3–20 символов, латиница, цифры и _');
+      return '';
+    }
+    if (!giftState.users.includes(nick) && !confirm('Пользователь @' + nick + ' ещё не появлялся в Palagram. Выдать всё равно?')) return '';
+    return nick;
+  }
+
+  async function grantGift() {
+    const nick = giftNick();
+    if (!nick) return;
+    const id = $('#giftPick').value;
+    const gift = giftState.gifts[id];
+    if (!gift) return toast('Выберите подарок');
+    try {
+      await fbPut(`gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`, {
+        id,
+        e: gift.e || '🎁',
+        n: gift.n || id,
+        img: gift.img || '',
+        ts: Date.now(),
+      });
+      toast('Подарок выдан: @' + nick);
+    } catch (e) { toast(e.message); }
+  }
+
+  async function revokeGift() {
+    const nick = giftNick();
+    if (!nick) return;
+    const id = $('#giftPick').value;
+    if (!id) return toast('Выберите подарок');
+    if (!confirm(`Изъять «${giftState.gifts[id]?.n || id}» у @${nick}?`)) return;
+    try {
+      await fbDelete(`gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`);
+      toast('Подарок изъят');
+    } catch (e) { toast(e.message); }
+  }
+
+  /* ---------------- именные администраторы ---------------- */
+
+  async function loadAdmins() {
+    const list = $('#adminList');
+    const card = $('#adminsCard');
+    if (!list || !card) return;
+    try {
+      const j = await api('admin_me', {}, { soft: true });
+      adminInfo = j.admin || null;
+      const owner = !!(adminInfo && adminInfo.owner);
+      card.style.display = owner ? '' : 'none';
+      if (!owner) return;
+      const rows = j.admins || [];
+      list.innerHTML = rows.map(a => `
+        <div class="event">
+          <b>${esc(a.name)}</b>${a.owner ? ' · главный' : ''}<br>
+          <span style="opacity:.65">создан ${a.created ? date(a.created) : '—'}</span>
+          ${a.owner ? '' : `<div class="row" style="justify-content:flex-start;margin-top:6px">
+            <button class="btn ghost sm" data-pass="${esc(a.name)}">Сменить пароль</button>
+            <button class="btn dg sm" data-del="${esc(a.name)}">Удалить</button>
+          </div>`}
+        </div>`).join('') || '<div class="empty">Только главный</div>';
+      list.querySelectorAll('[data-del]').forEach(b => b.onclick = () => removeAdmin(b.dataset.del));
+      list.querySelectorAll('[data-pass]').forEach(b => b.onclick = () => changeAdminPass(b.dataset.pass));
+    } catch (e) { /* сессия истекла обрабатывается в api() */ }
+  }
+
+  async function createAdmin() {
+    const name = $('#newAdminName').value.trim();
+    const password = $('#newAdminPass').value;
+    if (!name) return toast('Введите имя администратора');
+    if (password.length < 6) return toast('Пароль: минимум 6 символов');
+    try {
+      await api('admin_create', { name, password });
+      $('#newAdminName').value = '';
+      $('#newAdminPass').value = '';
+      toast('Администратор создан');
+      await loadAdmins();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function removeAdmin(name) {
+    if (!confirm(`Удалить администратора «${name}»?`)) return;
+    try {
+      await api('admin_remove', { name });
+      toast('Администратор удалён');
+      await loadAdmins();
+    } catch (e) { toast(e.message); }
+  }
+
+  async function changeAdminPass(name) {
+    const password = prompt(`Новый пароль для «${name}» (от 6 символов)`);
+    if (!password) return;
+    if (password.length < 6) return toast('Пароль: минимум 6 символов');
+    try {
+      await api('admin_password', { name, password });
+      toast('Пароль изменён');
+    } catch (e) { toast(e.message); }
   }
 
   function loginView(message = '') {
@@ -174,22 +619,26 @@ textarea.fld{resize:vertical;min-height:92px}
           <div class="brand"><div class="logo">P</div><div><b>Palagram</b><small>админ-панель</small></div></div>
           <h1>Вход</h1>
           <p>Панель управления ботом: номера, коды входа, блокировки и статусы аккаунтов.</p>
-          <input class="fld" id="pass" type="password" placeholder="Пароль администратора" autocomplete="current-password" autofocus>
+          <input class="fld" id="adminName" placeholder="Имя администратора" autocomplete="username" value="Главный" style="margin-bottom:8px">
+          <input class="fld" id="pass" type="password" placeholder="Пароль администратора" autocomplete="current-password">
           <div class="err" id="loginErr">${esc(message)}</div>
           <button class="btn" style="width:100%;margin-top:8px">Войти</button>
-          <div class="note">API: <code>tgbot.php</code> · пароль задаётся в начале файла</div>
+          <div class="note">API: <code>tgbot.php</code> · главный админ задаётся в <code>config.php</code></div>
         </form>
       </div>`;
     $('#loginForm').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const name = $('#adminName').value.trim();
       const pass = $('#pass').value;
       if (!pass) return;
       const btn = $('.btn', e.target);
       btn.disabled = true;
       try {
-        const j = await api('admin_login', { password: pass });
+        const j = await api('admin_login', { name, password: pass });
         token = j.token;
         bot = j.bot || '';
+        currency = j.currency || currency;
+        adminInfo = j.admin || null;
         sessionStorage.setItem('palagram_admin_token', token);
         await loadAll();
       } catch (err) {
@@ -223,10 +672,86 @@ textarea.fld{resize:vertical;min-height:92px}
               <div class="pager"><span id="pageInfo">—</span><div class="row"><button class="btn ghost sm" id="prev">Назад</button><button class="btn ghost sm" id="next">Дальше</button></div></div>
             </div>
             <div class="card glass" style="margin-top:14px">
+              <h2>Выдача по ID</h2>
+              <div class="sub">Найдите аккаунт по Palagram ID, Telegram ID, номеру или нику — откроется карточка с выдачей номера, юзернейма и баланса. Ниже можно создать нового юзера по Telegram ID.</div>
+              <form class="search" id="idForm">
+                <input class="fld" id="idLookup" placeholder="Palagram ID или Telegram ID" inputmode="numeric">
+                <button class="btn sm">Найти</button>
+              </form>
+              <div class="row" style="margin-top:8px">
+                <input class="fld" id="newUserId" placeholder="Telegram ID" inputmode="numeric" style="flex:1;padding:10px">
+                <input class="fld" id="newUserName" placeholder="Имя" style="flex:1;padding:10px">
+              </div>
+              <div class="row" style="margin-top:8px">
+                <input class="fld" id="newUserNum" placeholder="Номер (пусто — сгенерировать)" inputmode="numeric" style="flex:1;padding:10px">
+                <input class="fld" id="newUserNick" placeholder="Ник (пусто — сгенерировать)" style="flex:1;padding:10px">
+              </div>
+              <div class="row" style="margin-top:8px">
+                <input class="fld" id="newUserBal" type="number" min="0" step="1" value="0" placeholder="Баланс, грамм" style="flex:1;padding:10px">
+                <button class="btn sm" id="newUserCreate">Выдать юзера</button>
+              </div>
+            </div>
+            <div class="card glass" style="margin-top:14px">
               <h2>Рассылка</h2>
               <div class="sub">Сообщение получат все привязанные и незаблокированные аккаунты (до 100 за раз).</div>
               <textarea class="fld" id="broadcastText" maxlength="2000" placeholder="Текст сообщения от имени бота"></textarea>
               <div class="row" style="margin-top:10px"><button class="btn" id="broadcast">Отправить</button></div>
+            </div>
+            <div class="card glass" style="margin-top:14px">
+              <h2>Дроп подарков</h2>
+              <div class="sub">Каталог Palagram → «Подарки». Выложенные подарки видны всем, черновики — только здесь. Выдача привязывается к нику в Palagram.</div>
+              <div class="row" style="margin-bottom:8px">
+                <input class="fld" id="giftEmoji" maxlength="4" value="🎁" style="width:62px;text-align:center;padding:10px">
+                <input class="fld" id="giftName" placeholder="Название" maxlength="40" style="flex:1;min-width:140px;padding:10px">
+                <input class="fld" id="giftPrice" type="number" min="0" value="0" placeholder="Цена" style="width:86px;padding:10px">
+                <select class="fld" id="giftLive" style="width:124px;padding:10px">
+                  <option value="1">Выложить</option>
+                  <option value="0">Черновик</option>
+                </select>
+                <button class="btn sm" id="giftAdd">Добавить</button>
+              </div>
+              <div class="row" style="margin-bottom:10px">
+                <button class="btn ghost sm" id="giftSeed">14 стандартных</button>
+                <button class="btn ghost sm" id="giftRefresh">Обновить</button>
+              </div>
+              <div class="gifts" id="giftList"><div class="empty">Загрузка…</div></div>
+              <div class="sub" style="margin:16px 0 8px">Импорт из ZIP</div>
+              <input class="fld" id="zipFile" type="file" accept=".zip,application/zip,application/x-zip-compressed" style="padding:10px">
+              <div class="row" style="margin-top:8px">
+                <input class="fld" id="zipName" placeholder="Название (необязательно)" maxlength="40" style="flex:1;min-width:140px;padding:10px">
+                <input class="fld" id="zipEmoji" maxlength="4" value="🎁" style="width:62px;text-align:center;padding:10px">
+                <input class="fld" id="zipPrice" type="number" min="0" value="0" style="width:86px;padding:10px">
+                <select class="fld" id="zipLive" style="width:124px;padding:10px">
+                  <option value="1">Выложить</option>
+                  <option value="0">Черновик</option>
+                </select>
+                <button class="btn sm" id="zipImport">Импортировать</button>
+              </div>
+              <div class="sub" id="zipStatus" style="margin-top:6px">ZIP с .tgs, .webp, .png или .jpg. Каждый файл станет отдельным подарком, картинки сохранятся на сервере.</div>
+              <div class="sub" style="margin:16px 0 8px">Выдать или изъять подарок</div>
+              <div class="row">
+                <input class="fld" id="giftUser" list="giftUsers" placeholder="Ник в Palagram" style="flex:1;padding:10px">
+                <datalist id="giftUsers"></datalist>
+                <select class="fld" id="giftPick" style="flex:1;padding:10px"></select>
+              </div>
+              <div class="row" style="margin-top:8px">
+                <button class="btn sm" id="giftGrant">Выдать</button>
+                <button class="btn dg sm" id="giftRevoke">Изъять</button>
+              </div>
+            </div>
+            <div class="card glass" style="margin-top:14px">
+              <h2>Номера и юзернеймы</h2>
+              <div class="sub">Лоты для магазина. Цена — в граммах. Выдача привязывается к аккаунту по Palagram ID или Telegram ID; выданный лот исчезает из продажи.</div>
+              <div class="row" style="margin-bottom:8px">
+                <select class="fld" id="lotKind" style="width:132px;padding:10px">
+                  <option value="num">Номер</option>
+                  <option value="nick">Юзернейм</option>
+                </select>
+                <input class="fld" id="lotValue" placeholder="Номер или ник (для номера можно пусто)" maxlength="20" style="flex:1;min-width:130px;padding:10px">
+                <input class="fld" id="lotPrice" type="number" min="0" step="1" value="0" placeholder="Цена" style="width:84px;padding:10px">
+                <button class="btn sm" id="lotAdd">Добавить</button>
+              </div>
+              <div class="lots" id="lotList"><div class="empty">Загрузка…</div></div>
             </div>
           </div>
           <div class="side">
@@ -246,12 +771,34 @@ textarea.fld{resize:vertical;min-height:92px}
               <div class="sub">Последние события</div>
               <div class="events" id="events"></div>
             </div>
+            <div class="card glass" id="adminsCard" style="display:none">
+              <h2>Администраторы</h2>
+              <div class="sub">Главный админ создаёт именных админов с отдельным паролем.</div>
+              <div class="events" id="adminList"></div>
+              <input class="fld" id="newAdminName" placeholder="Имя администратора" maxlength="20" style="margin-top:10px;padding:10px">
+              <input class="fld" id="newAdminPass" type="password" placeholder="Пароль от 6 символов" style="margin-top:8px;padding:10px">
+              <div class="row" style="margin-top:8px"><button class="btn sm" id="adminCreate">Создать админа</button></div>
+            </div>
           </div>
         </div>
       </div>`;
 
     $('#refresh').onclick = () => loadAll(true);
     $('#logout').onclick = () => logout();
+    $('#giftAdd').onclick = addGift;
+    $('#giftSeed').onclick = seedGifts;
+    $('#giftRefresh').onclick = loadGifts;
+    $('#zipImport').onclick = importZip;
+    $('#giftGrant').onclick = grantGift;
+    $('#giftRevoke').onclick = revokeGift;
+    $('#adminCreate').onclick = createAdmin;
+    $('#idForm').onsubmit = (e) => {
+      e.preventDefault();
+      const value = $('#idLookup').value.trim();
+      if (value) lookupById(value);
+    };
+    $('#newUserCreate').onclick = createIssuedUser;
+    $('#lotAdd').onclick = addLot;
     $('#searchForm').onsubmit = (e) => { e.preventDefault(); query = $('#q').value.trim(); page = 1; loadUsers(); };
     $('#prev').onclick = () => { if (page > 1) { page--; loadUsers(); } };
     $('#next').onclick = () => { if (page < pages) { page++; loadUsers(); } };
@@ -285,7 +832,7 @@ textarea.fld{resize:vertical;min-height:92px}
   async function loadAll(showToast = false) {
     if (!token) return loginView();
     if (!$('#stats')) shell();
-    await Promise.allSettled([loadStats(), loadUsers(), loadEvents()]);
+    await Promise.allSettled([loadStats(), loadUsers(), loadEvents(), loadGifts(), loadAdmins(), loadLots()]);
     if (showToast) toast('Обновлено');
   }
 
@@ -294,6 +841,7 @@ textarea.fld{resize:vertical;min-height:92px}
       const j = await api('admin_stats');
       stats = j.stats;
       bot = j.bot || bot;
+      currency = j.currency || currency;
       webhook = j.webhook;
       events = j.events || events;
       const b = $('#botLine');
@@ -361,7 +909,7 @@ textarea.fld{resize:vertical;min-height:92px}
           <span class="avatar" style="--h:${hue}">${esc((u.name || u.nick || '?').slice(0, 1).toUpperCase())}</span>
           <span class="info">
             <span class="nm"><i class="dot ${dot}"></i>${esc(u.name || u.nick)} ${badges}</span>
-            <span class="meta">${esc(u.nick ? '@' + u.nick : '')} · № ${esc(u.num)}${u.username ? ' · tg @' + esc(u.username) : ''}</span>
+            <span class="meta">${esc(u.nick ? '@' + u.nick : '')} · № ${esc(u.num)} · ID ${esc(u.pid || '—')} · ${Number(u.bal || 0)} ${esc(currency)}${u.username ? ' · tg @' + esc(u.username) : ''}</span>
           </span>
           <span class="right">${u.linked ? 'был(а) ' + timeAgo(u.seen) : 'не привязан'}<br>${date(u.created)}</span>
         </button>`;
@@ -372,6 +920,131 @@ textarea.fld{resize:vertical;min-height:92px}
     const prev = $('#prev'), next = $('#next');
     if (prev) prev.disabled = page <= 1;
     if (next) next.disabled = page >= pages;
+  }
+
+  async function lookupById(value) {
+    try {
+      const j = await api('admin_lookup', { id: value });
+      if (j.user && j.user.num) {
+        $('#idLookup').value = '';
+        openUser(j.user.num);
+      }
+    } catch (e) { toast(e.message); }
+  }
+
+  async function createIssuedUser() {
+    const chat = $('#newUserId').value.trim();
+    const name = $('#newUserName').value.trim();
+    const num = $('#newUserNum').value.trim();
+    const nick = $('#newUserNick').value.trim();
+    const bal = Math.max(0, Math.trunc(+$('#newUserBal').value || 0));
+    if (!chat && !num && !nick) return toast('Укажите Telegram ID, номер или ник');
+    if (chat && !/^\d{5,20}$/.test(chat)) return toast('Telegram ID: от 5 до 20 цифр');
+    try {
+      const j = await api('admin_issue_user', { chat, name, num, nick, bal });
+      toast('Юзер выдан');
+      $('#newUserId').value = '';
+      $('#newUserName').value = '';
+      $('#newUserNum').value = '';
+      $('#newUserNick').value = '';
+      $('#newUserBal').value = '0';
+      await loadUsers();
+      await loadStats();
+      if (j.user && j.user.num) openUser(j.user.num);
+    } catch (e) { toast(e.message); }
+  }
+
+  async function loadLots() {
+    const list = $('#lotList');
+    if (list) list.innerHTML = '<div class="empty">Загрузка…</div>';
+    try {
+      const j = await api('admin_lots', {});
+      lotsState = j.lots || { numbers: [], nicks: [] };
+      renderLots();
+    } catch (e) {
+      if (list) list.innerHTML = `<div class="empty">${esc(e.message)}</div>`;
+    }
+  }
+
+  function lotRow(kind, lot) {
+    const label = kind === 'nick' ? '@' + lot.value : lot.value;
+    const owner = lot.owner ? 'выдан @' + lot.owner : 'свободен';
+    return `<div class="lot">
+      <span class="lv">${esc(label)}<div class="lb2">${esc(owner)}${lot.price ? ' · ' + lot.price + ' ' + esc(currency) : ''}</div></span>
+      <input class="fld lp" type="number" min="0" step="1" value="${lot.price || 0}" data-price="${esc(kind)}|${esc(lot.value)}" aria-label="Цена">
+      <button class="btn ghost sm" data-save="${esc(kind)}|${esc(lot.value)}">Цена</button>
+      <button class="btn sm" data-grant="${esc(kind)}|${esc(lot.value)}" ${lot.owner ? 'disabled' : ''}>Выдать</button>
+      <button class="btn dg sm" data-del="${esc(kind)}|${esc(lot.value)}">✕</button>
+    </div>`;
+  }
+
+  function renderLots() {
+    const list = $('#lotList');
+    if (!list) return;
+    const rows = [
+      ...(lotsState.numbers || []).map(lot => lotRow('num', lot)),
+      ...(lotsState.nicks || []).map(lot => lotRow('nick', lot)),
+    ];
+    list.innerHTML = rows.join('') || '<div class="empty">Лотов пока нет. Добавьте номер или юзернейм.</div>';
+    list.querySelectorAll('[data-save]').forEach(b => b.onclick = () => saveLotPrice(b.dataset.save));
+    list.querySelectorAll('[data-grant]').forEach(b => b.onclick = () => grantLot(b.dataset.grant));
+    list.querySelectorAll('[data-del]').forEach(b => b.onclick = () => deleteLot(b.dataset.del));
+  }
+
+  function lotParts(raw) {
+    const i = raw.indexOf('|');
+    return [raw.slice(0, i), raw.slice(i + 1)];
+  }
+
+  async function addLot() {
+    const kind = $('#lotKind').value;
+    const value = $('#lotValue').value.trim();
+    const price = Math.max(0, Math.trunc(+$('#lotPrice').value || 0));
+    try {
+      const j = await api('admin_lot_add', { kind, value, price });
+      lotsState = j.lots || lotsState;
+      $('#lotValue').value = '';
+      $('#lotPrice').value = '0';
+      renderLots();
+      toast('Лот добавлен');
+    } catch (e) { toast(e.message); }
+  }
+
+  async function saveLotPrice(raw) {
+    const [kind, value] = lotParts(raw);
+    const input = $('#lotList [data-price="' + raw.replace(/"/g, '\\"') + '"]');
+    const price = Math.max(0, Math.trunc(+(input ? input.value : 0) || 0));
+    try {
+      const j = await api('admin_lot_price', { kind, value, price });
+      lotsState = j.lots || lotsState;
+      renderLots();
+      toast('Цена сохранена');
+    } catch (e) { toast(e.message); }
+  }
+
+  async function grantLot(raw) {
+    const [kind, value] = lotParts(raw);
+    const id = prompt('Palagram ID или Telegram ID аккаунта:');
+    if (!id) return;
+    try {
+      const j = await api('admin_lot_grant', { kind, value, id: id.trim() });
+      lotsState = j.lots || lotsState;
+      renderLots();
+      toast('Лот выдан @' + (j.user ? j.user.nick : ''));
+      await loadUsers();
+      if (j.user && j.user.num) openUser(j.user.num);
+    } catch (e) { toast(e.message); }
+  }
+
+  async function deleteLot(raw) {
+    const [kind, value] = lotParts(raw);
+    if (!confirm('Удалить лот ' + value + '?')) return;
+    try {
+      const j = await api('admin_lot_delete', { kind, value });
+      lotsState = j.lots || lotsState;
+      renderLots();
+      toast('Лот удалён');
+    } catch (e) { toast(e.message); }
   }
 
   async function openUser(num) {
@@ -393,15 +1066,32 @@ textarea.fld{resize:vertical;min-height:92px}
     overlay.className = 'overlay';
     overlay.innerHTML = `<div class="sheet">
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
-        <div><h3>${esc(u.name || u.nick)}</h3><div class="sub">№ ${esc(u.num)} · @${esc(u.nick)}${u.username ? ' · tg @' + esc(u.username) : ''}</div></div>
+        <div><h3>${esc(u.name || u.nick)}</h3><div class="sub">№ ${esc(u.num)} · @${esc(u.nick)} · ID ${esc(u.pid || '—')}${u.username ? ' · tg @' + esc(u.username) : ''}</div></div>
         <button class="btn ghost sm" data-close>Закрыть</button>
       </div>
       <div class="row" style="margin-bottom:8px">
         <button class="btn ghost sm" data-copy>Копировать номер</button>
+        <button class="btn ghost sm" data-copy-id>Копировать ID</button>
         <button class="btn ghost sm" data-code>Отправить код</button>
         <button class="btn ghost sm" data-reset>Сбросить код</button>
       </div>
       <div class="sub">${codeLine} · создан ${date(u.created)} · активность ${timeAgo(u.seen)}</div>
+      <label class="lb">Баланс — ${esc(currency)}</label>
+      <div class="row">
+        <input class="fld" id="uBal" type="number" min="0" step="1" value="${Number(u.bal || 0)}" style="flex:1">
+        <button class="btn ghost sm" data-bal-add>Начислить</button>
+        <button class="btn ghost sm" data-bal-set>Установить</button>
+      </div>
+      <label class="lb">Выдать номер</label>
+      <div class="row">
+        <input class="fld" id="uNewNum" inputmode="numeric" placeholder="Пусто — сгенерировать" style="flex:1">
+        <button class="btn sm" data-issue-num>Выдать номер</button>
+      </div>
+      <label class="lb">Выдать юзернейм</label>
+      <div class="row">
+        <input class="fld" id="uNewNick" maxlength="20" placeholder="Новый ник" style="flex:1">
+        <button class="btn sm" data-issue-nick>Выдать ник</button>
+      </div>
       <label class="lb">Ник</label>
       <input class="fld" id="uNick" maxlength="20" value="${esc(u.nick)}">
       <label class="lb">Имя</label>
@@ -426,6 +1116,52 @@ textarea.fld{resize:vertical;min-height:92px}
     overlay.querySelectorAll('[data-sw]').forEach(sw => sw.onclick = () => sw.classList.toggle('on'));
     overlay.querySelector('[data-copy]').onclick = async () => {
       try { await navigator.clipboard.writeText(u.num); toast('Номер скопирован'); } catch (e) { toast(u.num); }
+    };
+    overlay.querySelector('[data-copy-id]').onclick = async () => {
+      const id = u.pid || '';
+      try { await navigator.clipboard.writeText(id); toast('ID скопирован'); } catch (e) { toast(id); }
+    };
+    overlay.querySelector('[data-bal-add]').onclick = async () => {
+      const amount = Math.trunc(+$('#uBal').value || 0);
+      if (!amount) return toast('Введите сумму');
+      try {
+        const j = await api('admin_balance', { id: u.pid || u.num, amount, mode: 'add' });
+        toast('Баланс: ' + j.user.bal);
+        close();
+        openUser(u.num);
+        loadUsers();
+      } catch (e) { toast(e.message); }
+    };
+    overlay.querySelector('[data-bal-set]').onclick = async () => {
+      const amount = Math.max(0, Math.trunc(+$('#uBal').value || 0));
+      try {
+        const j = await api('admin_balance', { id: u.pid || u.num, amount, mode: 'set' });
+        toast('Баланс: ' + j.user.bal);
+        close();
+        openUser(u.num);
+        loadUsers();
+      } catch (e) { toast(e.message); }
+    };
+    overlay.querySelector('[data-issue-num]').onclick = async () => {
+      const number = $('#uNewNum').value.trim();
+      try {
+        const j = await api('admin_issue_number', { id: u.pid || u.num, number });
+        toast('Номер выдан: ' + j.user.num);
+        close();
+        openUser(j.user.num);
+        loadUsers();
+      } catch (e) { toast(e.message); }
+    };
+    overlay.querySelector('[data-issue-nick]').onclick = async () => {
+      const nick = $('#uNewNick').value.trim();
+      if (!nick) return toast('Введите ник');
+      try {
+        const j = await api('admin_issue_nick', { id: u.pid || u.num, nick });
+        toast('Ник выдан: @' + j.user.nick);
+        close();
+        openUser(j.user.num);
+        loadUsers();
+      } catch (e) { toast(e.message); }
     };
     overlay.querySelector('[data-code]').onclick = async () => {
       try {

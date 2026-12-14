@@ -83,7 +83,14 @@ class MainActivity : AppCompatActivity() {
             userAgentString = "$userAgentString PalagramApp/${BuildConfig.VERSION_NAME}"
         }
 
+        web.addJavascriptInterface(ApiBridge(web), "PalagramNative")
+
         web.webViewClient = object : WebViewClient() {
+            override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                super.onPageStarted(view, url, favicon)
+                installApiBridge()
+            }
+
             override fun shouldOverrideUrlLoading(
                 view: WebView?,
                 request: WebResourceRequest?
@@ -108,6 +115,7 @@ class MainActivity : AppCompatActivity() {
 
             override fun onPageFinished(view: WebView?, url: String?) {
                 swipe.isRefreshing = false
+                installApiBridge()
             }
 
             override fun onReceivedError(
@@ -163,6 +171,10 @@ class MainActivity : AppCompatActivity() {
         return BuildConfig.WEB_URL + separator + "v=" + System.currentTimeMillis()
     }
 
+    private fun installApiBridge() {
+        web.evaluateJavascript(BRIDGE_JS, null)
+    }
+
     private inner class AssetHandler : WebViewAssetLoader.PathHandler {
         override fun handle(path: String): WebResourceResponse? {
             val assetPath = path.trimStart('/')
@@ -176,6 +188,7 @@ class MainActivity : AppCompatActivity() {
                     assetPath.endsWith(".json") -> "application/json"
                     assetPath.endsWith(".svg") -> "image/svg+xml"
                     assetPath.endsWith(".png") -> "image/png"
+                    assetPath.endsWith(".webp") -> "image/webp"
                     assetPath.endsWith(".ico") -> "image/x-icon"
                     else -> "application/octet-stream"
                 }
@@ -203,5 +216,58 @@ class MainActivity : AppCompatActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         web.saveState(outState)
+    }
+
+    companion object {
+        private const val BRIDGE_JS = """
+(function () {
+  if (window.__palagramBridgeInstalled) return;
+  window.__palagramBridgeInstalled = true;
+  var nativeFetch = window.fetch ? window.fetch.bind(window) : null;
+  var pending = {};
+  window.__palagramNativeDone = function (id, status, body) {
+    var item = pending[id];
+    if (!item) return;
+    delete pending[id];
+    item.resolve(new Response(body, {
+      status: status,
+      headers: { 'Content-Type': 'application/json; charset=utf-8' }
+    }));
+  };
+  window.__palagramNativeFail = function (id, message) {
+    var item = pending[id];
+    if (!item) return;
+    delete pending[id];
+    item.reject(new TypeError(message || 'NetworkError'));
+  };
+  window.fetch = function (input, init) {
+    var url = typeof input === 'string' ? input : (input && input.url) || '';
+    if (url.indexOf('https://gramcord.online/palagram/tgbot.php') !== 0) {
+      return nativeFetch ? nativeFetch(input, init) : Promise.reject(new TypeError('fetch unavailable'));
+    }
+    var method = (init && init.method) || (input && input.method) || 'GET';
+    var bodyPromise;
+    if (init && init.body != null) {
+      bodyPromise = Promise.resolve(init.body);
+    } else if (input && method !== 'GET' && method !== 'HEAD' && input.clone) {
+      bodyPromise = input.clone().text();
+    } else {
+      bodyPromise = Promise.resolve('');
+    }
+    return bodyPromise.then(function (body) {
+      return new Promise(function (resolve, reject) {
+        var id = 'r' + Date.now() + Math.random().toString(36).slice(2);
+        pending[id] = { resolve: resolve, reject: reject };
+        if (!window.PalagramNative) {
+          delete pending[id];
+          reject(new TypeError('Native bridge unavailable'));
+          return;
+        }
+        window.PalagramNative.request(url, method, body == null ? '' : String(body), id);
+      });
+    });
+  };
+})();
+"""
     }
 }

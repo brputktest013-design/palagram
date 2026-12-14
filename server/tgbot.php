@@ -26,7 +26,10 @@ if (is_file(__DIR__ . '/config.php')) {
 }
 $TOKEN       = getenv('PALAGRAM_TG_TOKEN') ?: (string)($CONFIG['token'] ?? '');
 $ADMIN_PASS  = getenv('PALAGRAM_ADMIN_PASS') ?: (string)($CONFIG['admin_pass'] ?? '');
+$ADMIN_NAME  = (string)($CONFIG['admin_name'] ?? 'Главный');
 $SITE_NAME   = (string)($CONFIG['site_name'] ?? 'Palagram');
+$CURRENCY    = (string)($CONFIG['currency'] ?? 'граммы');
+$DATABASE    = rtrim((string)($CONFIG['database_url'] ?? ''), '/');
 $CODE_TTL    = 600;                            // код живёт 10 минут
 $CODE_LEN    = 6;
 $ADMIN_TTL   = 8 * 3600;                       // сессия админки
@@ -87,6 +90,23 @@ function secret(): string {
   }
   return (string)$s['s'];
 }
+function admins(): array {
+  $a = rd('admins', []);
+  return is_array($a) ? $a : [];
+}
+function save_admins(array $a): void { wr('admins', $a); }
+function admin_name_ok(string $name): bool {
+  return (bool)preg_match('/^[\p{L}\p{N} _.\-]{2,32}$/u', $name);
+}
+function admin_find(string $name): ?array {
+  $needle = function_exists('mb_strtolower') ? mb_strtolower($name) : strtolower($name);
+  foreach (admins() as $admin) {
+    $candidate = (string)($admin['name'] ?? '');
+    $hay = function_exists('mb_strtolower') ? mb_strtolower($candidate) : strtolower($candidate);
+    if ($hay === $needle) return $admin;
+  }
+  return null;
+}
 function configured(): bool {
   global $TOKEN;
   return (bool)preg_match('/^\d{6,}:[\w-]{20,}$/', $TOKEN);
@@ -126,6 +146,15 @@ function num_country(string $num): ?array {
     }
   }
   return null;
+}
+
+function fmt_grams(int $value): string {
+  $n = abs($value) % 100;
+  $n1 = $n % 10;
+  if ($n > 10 && $n < 20) return $value . ' грамм';
+  if ($n1 === 1) return $value . ' грамм';
+  if ($n1 >= 2 && $n1 <= 4) return $value . ' грамма';
+  return $value . ' грамм';
 }
 
 function fmt_num(string $num): string {
@@ -224,6 +253,112 @@ function accounts(): array {
 }
 function save_accounts(array $a): void { wr('accounts', $a); }
 
+/** Зеркало кошелька в Firebase для приложения. Ключ — Palagram ID. */
+function fb_sync_account(array $acc): void {
+  global $DATABASE;
+  if ($DATABASE === '') return;
+  $nick = (string)($acc['nick'] ?? '');
+  if ($nick === '') return;
+  $pid = account_id($acc);
+  $payload = json_encode([
+    'pid' => $pid,
+    'nick' => $nick,
+    'num' => (string)($acc['num'] ?? ''),
+    'bal' => (int)($acc['bal'] ?? 0),
+    'updated' => now(),
+  ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  $url = $DATABASE . '/palagram/accounts/' . rawurlencode($pid) . '.json';
+  if (function_exists('curl_init')) {
+    $h = curl_init($url);
+    curl_setopt_array($h, [
+      CURLOPT_CUSTOMREQUEST => 'PUT',
+      CURLOPT_POSTFIELDS => $payload,
+      CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => 3,
+      CURLOPT_CONNECTTIMEOUT => 2,
+    ]);
+    @curl_exec($h);
+    @curl_close($h);
+    return;
+  }
+  @file_get_contents($url, false, stream_context_create(['http' => [
+    'method' => 'PUT',
+    'header' => "Content-Type: application/json\r\n",
+    'content' => $payload,
+    'timeout' => 3,
+  ]]));
+}
+
+function fb_delete_account(string $pid): void {
+  global $DATABASE;
+  if ($DATABASE === '' || $pid === '') return;
+  $url = $DATABASE . '/palagram/accounts/' . rawurlencode($pid) . '.json';
+  if (function_exists('curl_init')) {
+    $h = curl_init($url);
+    curl_setopt_array($h, [
+      CURLOPT_CUSTOMREQUEST => 'DELETE',
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => 3,
+      CURLOPT_CONNECTTIMEOUT => 2,
+    ]);
+    @curl_exec($h);
+    @curl_close($h);
+    return;
+  }
+  @file_get_contents($url, false, stream_context_create(['http' => [
+    'method' => 'DELETE',
+    'timeout' => 3,
+  ]]));
+}
+
+/** Каталог лотов: номера и юзернеймы с ценой в граммах. */
+function lots(): array {
+  $l = rd('lots', []);
+  if (!is_array($l)) $l = [];
+  if (!isset($l['numbers']) || !is_array($l['numbers'])) $l['numbers'] = [];
+  if (!isset($l['nicks']) || !is_array($l['nicks'])) $l['nicks'] = [];
+  return $l;
+}
+function save_lots(array $l): void { wr('lots', $l); }
+function lot_kind(string $kind): string { return $kind === 'nick' ? 'nicks' : 'numbers'; }
+function lot_value(array $lot, string $kind): string {
+  return $kind === 'nick' ? (string)($lot['nick'] ?? '') : (string)($lot['num'] ?? '');
+}
+function lot_public(array $lot, string $kind): array {
+  return [
+    'kind' => $kind === 'nick' ? 'nick' : 'num',
+    'value' => lot_value($lot, $kind),
+    'price' => (int)($lot['price'] ?? 0),
+    'owner' => (string)($lot['owner'] ?? ''),
+    'owner_id' => (string)($lot['owner_id'] ?? ''),
+    'created' => (int)($lot['created'] ?? 0),
+  ];
+}
+function lots_public(): array {
+  $l = lots();
+  $numbers = [];
+  foreach ($l['numbers'] as $lot) {
+    if (is_array($lot)) $numbers[] = lot_public($lot, 'num');
+  }
+  $nicks = [];
+  foreach ($l['nicks'] as $lot) {
+    if (is_array($lot)) $nicks[] = lot_public($lot, 'nick');
+  }
+  usort($numbers, fn($a, $b) => strcmp($a['value'], $b['value']));
+  usort($nicks, fn($a, $b) => strcmp($a['value'], $b['value']));
+  return ['numbers' => $numbers, 'nicks' => $nicks];
+}
+function account_id(array $acc): string {
+  $pid = (string)($acc['pid'] ?? '');
+  if ($pid !== '' && preg_match('/^\d{1,12}$/', $pid)) return str_pad($pid, 9, '0', STR_PAD_LEFT);
+  return pid_for((string)($acc['nick'] ?? ''));
+}
+function add_grams(array $acc, int $delta): int {
+  $bal = max(0, (int)($acc['bal'] ?? 0) + $delta);
+  return $bal;
+}
+
 function acc_by_chat(string $chat): ?array {
   foreach (accounts() as $num => $acc) {
     if ((string)($acc['chat'] ?? '') === $chat) return $acc;
@@ -250,6 +385,67 @@ function acc_find(string $value): ?array {
     if ($a) return $a;
   }
   return acc_by_nick(ltrim($value, '@'));
+}
+/** Закрепляет публичный ID за старыми аккаунтами: ник можно менять, ID остаётся. */
+function migrate_account_pids(): void {
+  if (rd('pids_v1', null) !== null) return;
+  $h = lock();
+  $all = accounts();
+  $changed = false;
+  foreach ($all as $num => $acc) {
+    if ((string)($acc['pid'] ?? '') === '') {
+      $acc['pid'] = pid_for((string)($acc['nick'] ?? ''));
+      $all[$num] = $acc;
+      $changed = true;
+    }
+  }
+  if ($changed) save_accounts($all);
+  wr('pids_v1', ['done' => now()]);
+  unlock($h);
+}
+
+/** Публичный ID Palagram — тот же, что показывает приложение. */
+function pid_for(string $nick): string {
+  $h = 5381;
+  $s = $nick . ':id';
+  $len = strlen($s);
+  for ($i = 0; $i < $len; $i++) {
+    $h = (($h * 33) & 0xFFFFFFFF) ^ ord($s[$i]);
+  }
+  return str_pad((string)($h % 1000000000), 9, '0', STR_PAD_LEFT);
+}
+function acc_by_pid(string $pid): ?array {
+  $pid = preg_replace('/\D+/', '', $pid);
+  if ($pid === '') return null;
+  $pid = str_pad($pid, 9, '0', STR_PAD_LEFT);
+  foreach (accounts() as $acc) {
+    if (account_id($acc) === $pid || pid_for((string)($acc['nick'] ?? '')) === $pid) return $acc;
+  }
+  return null;
+}
+/** Поиск по Telegram ID, номеру, Palagram ID или нику. */
+function acc_by_any(string $value): ?array {
+  $value = trim($value);
+  if ($value === '') return null;
+  $byChat = acc_by_chat($value);
+  if ($byChat) return $byChat;
+  $digits = preg_replace('/\D+/', '', $value);
+  if ($digits !== '') {
+    $byNum = acc_by_num($digits);
+    if ($byNum) return $byNum;
+    $byChat = acc_by_chat($digits);
+    if ($byChat) return $byChat;
+    $byPid = acc_by_pid($digits);
+    if ($byPid) return $byPid;
+  }
+  return acc_by_nick(ltrim($value, '@'));
+}
+function country_id_by_num(string $num): string {
+  foreach (countries() as $id => $c) {
+    $cc = (string)$c['cc'];
+    if (strlen($num) === strlen($cc) + (int)$c['len'] && str_starts_with($num, $cc)) return (string)$id;
+  }
+  return '';
 }
 function new_num(string $countryId = ''): ?string {
   $a = accounts();
@@ -304,6 +500,7 @@ function create_account(string $chat, string $name, string $username, string $co
     'country' => $c ? $countryId : '',
     'chat' => $chat,
     'nick' => $nick,
+    'pid' => pid_for($nick),
     'name' => mb_substr(trim($name) !== '' ? trim($name) : ('Гость ' . substr($num, -4)), 0, 40),
     'username' => ltrim($username, '@'),
     'created' => now(),
@@ -313,6 +510,8 @@ function create_account(string $chat, string $name, string $username, string $co
     'verified' => false,
     'blocked' => false,
     'note' => '',
+    'price' => 0,
+    'bal' => 0,
     'fb' => bin2hex(random_bytes(24)),
     'fbe' => 'p' . $num . '.' . now() . '@palagram.app',
   ];
@@ -320,7 +519,64 @@ function create_account(string $chat, string $name, string $username, string $co
   save_accounts($all);
   unlock($h);
   ev('register', $num, '@' . $nick . ($c ? ' · +' . $c['cc'] : ''));
+  fb_sync_account($acc);
   return $acc;
+}
+
+/** Создание аккаунта админом: можно задать номер, ник и цену. */
+function create_account_ex(string $chat, string $name, string $username, string $countryId = '', string $num = '', string $nick = '', int $price = 0, int $balance = 0): array {
+  $h = lock();
+  $all = accounts();
+  $chat = trim($chat);
+  if ($chat !== '') {
+    foreach ($all as $acc) {
+      if ((string)($acc['chat'] ?? '') === $chat) { unlock($h); return ['err' => 'exists', 'account' => $acc]; }
+    }
+  }
+  $num = (string)preg_replace('/\D+/', '', $num);
+  if ($num === '') {
+    $num = new_num($countryId);
+    if ($num === null) { unlock($h); return ['err' => 'no_numbers']; }
+  } else {
+    if (!preg_match('/^\d{1,15}$/', $num) || $num === str_repeat('0', strlen($num))) { unlock($h); return ['err' => 'num']; }
+    if (isset($all[$num])) { unlock($h); return ['err' => 'num_busy']; }
+  }
+  $nick = ltrim(trim($nick), '@');
+  if ($nick === '') {
+    $nick = new_nick($num);
+  } else {
+    if (!valid_nick($nick)) { unlock($h); return ['err' => 'nick']; }
+    if (acc_by_nick($nick)) { unlock($h); return ['err' => 'nick_busy']; }
+  }
+  $countryId = $countryId !== '' ? $countryId : country_id_by_num($num);
+  $c = countries()[$countryId] ?? null;
+  $acc = [
+    'num' => $num,
+    'cc' => $c ? (string)$c['cc'] : '',
+    'country' => $c ? $countryId : '',
+    'chat' => $chat !== '' ? $chat : '0',
+    'nick' => $nick,
+    'pid' => pid_for($nick),
+    'name' => mb_substr(trim($name) !== '' ? trim($name) : ('Гость ' . substr($num, -4)), 0, 40),
+    'username' => ltrim($username, '@'),
+    'created' => now(),
+    'seen' => now(),
+    'premium' => false,
+    'rank' => 0,
+    'verified' => false,
+    'blocked' => false,
+    'note' => '',
+    'price' => max(0, $price),
+    'bal' => max(0, $balance),
+    'fb' => bin2hex(random_bytes(24)),
+    'fbe' => 'p' . $num . '.' . now() . '@palagram.app',
+  ];
+  $all[$num] = $acc;
+  save_accounts($all);
+  unlock($h);
+  ev('admin_register', $num, '@' . $nick . ' · ID ' . account_id($acc));
+  fb_sync_account($acc);
+  return ['ok' => true, 'account' => $acc];
 }
 
 function reassign_number(array $acc, string $countryId): ?array {
@@ -335,7 +591,9 @@ function reassign_number(array $acc, string $countryId): ?array {
   $acc['num'] = $num;
   $acc['cc'] = (string)$c['cc'];
   $acc['country'] = $countryId;
-  $acc['fbe'] = 'p' . $num . '.' . now() . '@palagram.app';
+  if (empty($acc['fbe'])) {
+    $acc['fbe'] = 'p' . $num . '.' . now() . '@palagram.app';
+  }
   $all[$num] = $acc;
   save_accounts($all);
   if ($old !== '') {
@@ -347,6 +605,7 @@ function reassign_number(array $acc, string $countryId): ?array {
   }
   unlock($h);
   ev('number', $num, 'новый номер ' . fmt_num($num));
+  fb_sync_account($acc);
   return $acc;
 }
 
@@ -481,6 +740,7 @@ function mainKeyboard(): array {
   return ['inline_keyboard' => [
     [['text' => '🔑 Получить код', 'callback_data' => 'code'], ['text' => '👤 Мой номер', 'callback_data' => 'me']],
     [['text' => '✏️ Сменить ник', 'callback_data' => 'nick'], ['text' => '🌍 Сменить номер', 'callback_data' => 'ccmenu']],
+    [['text' => '🛒 Магазин', 'callback_data' => 'shop'], ['text' => '💰 Баланс', 'callback_data' => 'balance']],
     [['text' => '❓ Помощь', 'callback_data' => 'help']],
   ]];
 }
@@ -536,9 +796,139 @@ function account_card(array $acc): string {
   return "👤 Ваш аккаунт Palagram\n\n"
     . 'Номер: ' . fmt_num((string)$acc['num']) . "\n"
     . 'Ник: @' . $acc['nick'] . "\n"
+    . 'ID: ' . account_id($acc) . "\n"
     . 'Имя: ' . $acc['name'] . "\n"
+    . 'Баланс: ' . fmt_grams((int)($acc['bal'] ?? 0)) . "\n"
     . 'Статус: ' . $status . $prem . "\n\n"
     . 'Код входа приходит в этот чат. Команда /code — новый код.';
+}
+
+function shop_text(array $acc): string {
+  $l = lots();
+  $lines = ["🛒 Магазин Palagram\nБаланс: " . fmt_grams((int)($acc['bal'] ?? 0)) . "\n"];
+  $nums = [];
+  foreach ($l['numbers'] as $lot) {
+    if ((string)($lot['owner'] ?? '') === '') $nums[] = $lot;
+  }
+  $nicks = [];
+  foreach ($l['nicks'] as $lot) {
+    if ((string)($lot['owner'] ?? '') === '') $nicks[] = $lot;
+  }
+  usort($nums, fn($a, $b) => (int)($a['price'] ?? 0) <=> (int)($b['price'] ?? 0));
+  usort($nicks, fn($a, $b) => (int)($a['price'] ?? 0) <=> (int)($b['price'] ?? 0));
+  if (!$nums && !$nicks) {
+    $lines[] = 'Пока пусто. Администратор ещё не выложил номера и юзернеймы.';
+  }
+  if ($nums) {
+    $lines[] = "📱 Номера:";
+    foreach (array_slice($nums, 0, 15) as $lot) {
+      $lines[] = '• ' . fmt_num((string)$lot['num']) . ' — ' . fmt_grams((int)($lot['price'] ?? 0));
+    }
+  }
+  if ($nicks) {
+    $lines[] = "\n@ Юзернеймы:";
+    foreach (array_slice($nicks, 0, 15) as $lot) {
+      $lines[] = '• @' . $lot['nick'] . ' — ' . fmt_grams((int)($lot['price'] ?? 0));
+    }
+  }
+  if ($nums || $nicks) {
+    $lines[] = "\nКупить: /buy_num номер или /buy_nick ник";
+  }
+  return implode("\n", $lines);
+}
+
+function nick_lot_guard(string $chat, string $nick): bool {
+  $l = lots();
+  $key = strtolower(trim($nick));
+  if (!isset($l['nicks'][$key])) return false;
+  $lot = $l['nicks'][$key];
+  if ((string)($lot['owner'] ?? '') !== '') return false;
+  bot_send($chat, '🔒 @' . $nick . ' продаётся в магазине за ' . fmt_grams((int)($lot['price'] ?? 0)) . ".\nКупить: /buy_nick " . $nick);
+  return true;
+}
+
+function bot_buy_number(string $chat, string $value): void {
+  $acc = acc_by_chat($chat);
+  if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
+  $value = (string)preg_replace('/\D+/', '', $value);
+  $l = lots();
+  $lot = $l['numbers'][$value] ?? null;
+  if (!is_array($lot) || (string)($lot['owner'] ?? '') !== '') {
+    bot_send($chat, 'Такого номера нет в продаже. Список: /shop');
+    return;
+  }
+  $price = max(0, (int)($lot['price'] ?? 0));
+  if ((int)($acc['bal'] ?? 0) < $price) {
+    bot_send($chat, 'Недостаточно грамм. Нужно ' . fmt_grams($price) . ', у вас ' . fmt_grams((int)($acc['bal'] ?? 0)) . '.');
+    return;
+  }
+  $old = (string)$acc['num'];
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$old])) { unlock($h); bot_send($chat, 'Аккаунт не найден.'); return; }
+  if ($old !== $value && isset($all[$value])) { unlock($h); bot_send($chat, 'Номер уже занят.'); return; }
+  $c = num_country($value);
+  $a = $all[$old];
+  unset($all[$old]);
+  $a['num'] = $value;
+  $a['cc'] = $c ? (string)$c['cc'] : '';
+  $a['country'] = $c ? (string)$c['id'] : '';
+  $a['bal'] = max(0, (int)($a['bal'] ?? 0) - $price);
+  $all[$value] = $a;
+  save_accounts($all);
+  $codes = rd('codes', []);
+  if (is_array($codes)) { unset($codes[$old]); wr('codes', $codes); }
+  unlock($h);
+  $l['numbers'][$value]['owner'] = (string)$a['nick'];
+  $l['numbers'][$value]['owner_id'] = account_id($a);
+  $l['numbers'][$value]['granted'] = now();
+  save_lots($l);
+  fb_sync_account($a);
+  ev('buy_num', $value, '@' . $a['nick'] . ' купил номер за ' . fmt_grams($price));
+  bot_send($chat, "✅ Номер куплен: " . fmt_num($value) . "\nБаланс: " . fmt_grams((int)$a['bal']), mainKeyboard());
+}
+
+function bot_buy_nick(string $chat, string $value): void {
+  $acc = acc_by_chat($chat);
+  if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
+  $value = ltrim(trim($value), '@');
+  if (!valid_nick($value)) { bot_send($chat, 'Ник: 3–20 символов, латиница, цифры и «_».'); return; }
+  $l = lots();
+  $key = strtolower($value);
+  $lot = $l['nicks'][$key] ?? null;
+  if (!is_array($lot) || (string)($lot['owner'] ?? '') !== '') {
+    bot_send($chat, 'Этот юзернейм не продаётся. Список: /shop');
+    return;
+  }
+  $price = max(0, (int)($lot['price'] ?? 0));
+  if ((int)($acc['bal'] ?? 0) < $price) {
+    bot_send($chat, 'Недостаточно грамм. Нужно ' . fmt_grams($price) . ', у вас ' . fmt_grams((int)($acc['bal'] ?? 0)) . '.');
+    return;
+  }
+  $num = (string)$acc['num'];
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); bot_send($chat, 'Аккаунт не найден.'); return; }
+  foreach ($all as $k => $o) {
+    if ((string)$k !== $num && strtolower((string)($o['nick'] ?? '')) === $key) {
+      unlock($h);
+      bot_send($chat, 'Этот ник уже занят.');
+      return;
+    }
+  }
+  $oldNick = (string)($all[$num]['nick'] ?? '');
+  $all[$num]['nick'] = $value;
+  $all[$num]['bal'] = max(0, (int)($all[$num]['bal'] ?? 0) - $price);
+  save_accounts($all);
+  $a = $all[$num];
+  unlock($h);
+  $l['nicks'][$key]['owner'] = $value;
+  $l['nicks'][$key]['owner_id'] = account_id($a);
+  $l['nicks'][$key]['granted'] = now();
+  save_lots($l);
+  fb_sync_account($a);
+  ev('buy_nick', $num, '@' . $oldNick . ' → @' . $value . ' за ' . fmt_grams($price));
+  bot_send($chat, "✅ Юзернейм куплен: @{$value}\nБаланс: " . fmt_grams((int)$a['bal']), mainKeyboard());
 }
 
 function bot_send(string $chat, string $text, ?array $kb = null): void {
@@ -585,11 +975,14 @@ function handle_message(array $m): void {
       if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–20 символов, только латиница, цифры и «_».'); return; }
       $other = acc_by_nick($nick);
       if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
+      if (nick_lot_guard($chat, $nick)) return;
       $h = lock();
       $all = accounts();
       $all[(string)$acc['num']]['nick'] = $nick;
       save_accounts($all);
+      $updated = $all[(string)$acc['num']];
       unlock($h);
+      fb_sync_account($updated);
       ev('nick', (string)$acc['num'], '@' . $nick);
       bot_send($chat, "✅ Ник изменён: @{$nick}", mainKeyboard());
       return;
@@ -622,13 +1015,42 @@ function handle_message(array $m): void {
     if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–20 символов, только латиница, цифры и «_».'); return; }
     $other = acc_by_nick($nick);
     if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
+    if (nick_lot_guard($chat, $nick)) return;
     $h = lock();
     $all = accounts();
     $all[(string)$acc['num']]['nick'] = $nick;
     save_accounts($all);
+    $updated = $all[(string)$acc['num']];
     unlock($h);
+    fb_sync_account($updated);
     ev('nick', (string)$acc['num'], '@' . $nick);
     bot_send($chat, "✅ Ник изменён: @{$nick}", mainKeyboard());
+    return;
+  }
+  if (preg_match('/^\/buy_num(?:@\w+)?\s+(\d{3,15})/u', $txt, $mBuyNum)) {
+    bot_buy_number($chat, $mBuyNum[1]);
+    return;
+  }
+  if (preg_match('/^\/buy_nick(?:@\w+)?\s+@?([A-Za-z0-9_]{3,20})/u', $txt, $mBuyNick)) {
+    bot_buy_nick($chat, $mBuyNick[1]);
+    return;
+  }
+  if ($lower === '/shop' || $lower === '🛒 магазин' || $lower === 'магазин') {
+    $acc = acc_by_chat($chat);
+    if (!$acc) { handle_start($chat, $from); return; }
+    bot_send($chat, shop_text($acc), mainKeyboard());
+    return;
+  }
+  if ($lower === '/balance' || $lower === 'баланс' || $lower === '💰 баланс') {
+    $acc = acc_by_chat($chat);
+    if (!$acc) { handle_start($chat, $from); return; }
+    bot_send($chat, '💰 Баланс: ' . fmt_grams((int)($acc['bal'] ?? 0)) . "\nID: " . account_id($acc) . "\nПополнить может администратор по вашему ID.", mainKeyboard());
+    return;
+  }
+  if ($lower === '/id' || $lower === 'мой id' || $lower === '🆔 мой id') {
+    $acc = acc_by_chat($chat);
+    if (!$acc) { handle_start($chat, $from); return; }
+    bot_send($chat, '🆔 Ваш Palagram ID: ' . account_id($acc) . "\nНик: @{$acc['nick']}", mainKeyboard());
     return;
   }
   if (preg_match('/^\/name(?:@\w+)?\s+(.+)$/u', $txt, $mName) || preg_match('/^\/имя\s+(.+)$/u', $txt, $mName)) {
@@ -661,7 +1083,7 @@ function handle_message(array $m): void {
     return;
   }
   if ($lower === '/help' || $lower === 'помощь' || $lower === '❓ помощь') {
-    bot_send($chat, "🤖 Palagram Bot\n\n/start — получить номер и код\n/code — новый код входа\n/me — мой номер\n/nick ник — сменить ник\n/name имя — сменить имя\n/stop — отвязать Telegram\n\nКод действует 10 минут. Вход на сайте — по номеру и коду.", mainKeyboard());
+    bot_send($chat, "🤖 Palagram Bot\n\n/start — получить номер и код\n/code — новый код входа\n/me — мой аккаунт и баланс\n/id — мой Palagram ID\n/nick ник — сменить ник\n/name имя — сменить имя\n/shop — номера и юзернеймы\n/buy_num номер — купить номер\n/buy_nick ник — купить юзернейм\n/balance — баланс\n/stop — отвязать Telegram\n\nЦена указана в граммах. Пополнить баланс может администратор по ID.", mainKeyboard());
     return;
   }
 
@@ -770,8 +1192,22 @@ function handle_callback(array $cb): void {
     answer_cb($id);
     return;
   }
+  if ($data === 'shop') {
+    $acc = acc_by_chat($chat);
+    if ($acc) bot_send($chat, shop_text($acc), mainKeyboard());
+    else handle_start($chat, is_array($cb['from'] ?? null) ? $cb['from'] : []);
+    answer_cb($id);
+    return;
+  }
+  if ($data === 'balance') {
+    $acc = acc_by_chat($chat);
+    if ($acc) bot_send($chat, '💰 Баланс: ' . fmt_grams((int)($acc['bal'] ?? 0)) . "\nID: " . account_id($acc), mainKeyboard());
+    else handle_start($chat, is_array($cb['from'] ?? null) ? $cb['from'] : []);
+    answer_cb($id);
+    return;
+  }
   if ($data === 'help') {
-    bot_send($chat, "🤖 Palagram Bot\n\n/start — номер и код\n/code — новый код\n/me — мой номер\n/nick ник — сменить ник\n/stop — отвязать Telegram", mainKeyboard());
+    bot_send($chat, "🤖 Palagram Bot\n\n/start — номер и код\n/code — новый код\n/me — мой аккаунт\n/id — Palagram ID\n/nick ник — сменить ник\n/shop — магазин\n/balance — баланс\n/stop — отвязать Telegram", mainKeyboard());
     answer_cb($id);
     return;
   }
@@ -824,32 +1260,63 @@ function quick_poll(int $age = 2): void {
 function b64url(string $s): string {
   return rtrim(strtr(base64_encode($s), '+/', '-_'), '=');
 }
-function admin_token(): string {
+function admin_token(string $name, bool $owner): string {
   global $ADMIN_TTL;
-  $p = b64url((string)json_encode(['exp' => now() + $ADMIN_TTL, 'r' => bin2hex(random_bytes(8))]));
+  $p = b64url((string)json_encode([
+    'exp' => now() + $ADMIN_TTL,
+    'r' => bin2hex(random_bytes(8)),
+    'n' => $name,
+    'o' => $owner ? 1 : 0,
+  ]));
   $s = b64url(hash_hmac('sha256', $p, secret(), true));
   return $p . '.' . $s;
 }
-function admin_ok(): bool {
+function admin_claims(): ?array {
   global $in;
   $t = (string)($in['token'] ?? ($_SERVER['HTTP_X_ADMIN_TOKEN'] ?? ''));
   $parts = explode('.', $t);
-  if (count($parts) !== 2) return false;
+  if (count($parts) !== 2) return null;
   [$p, $s] = $parts;
   $want = b64url(hash_hmac('sha256', $p, secret(), true));
-  if (!hash_equals($want, $s)) return false;
+  if (!hash_equals($want, $s)) return null;
   $j = json_decode((string)base64_decode(strtr($p, '-_', '+/')), true);
-  return is_array($j) && (int)($j['exp'] ?? 0) > now();
+  if (!is_array($j) || (int)($j['exp'] ?? 0) <= now()) return null;
+  return $j;
+}
+function admin_ok(): bool { return admin_claims() !== null; }
+function admin_owner(): bool {
+  $j = admin_claims();
+  return is_array($j) && (int)($j['o'] ?? 0) === 1;
+}
+function admin_current_name(): string {
+  $j = admin_claims();
+  return is_array($j) ? (string)($j['n'] ?? '') : '';
 }
 function require_admin(): void {
   if (!admin_ok()) out(['ok' => false, 'err' => 'auth'], 401);
 }
+function require_owner(): void {
+  if (!admin_owner()) out(['ok' => false, 'err' => 'forbidden'], 403);
+}
+function admin_public(array $a): array {
+  return [
+    'name' => (string)($a['name'] ?? ''),
+    'created' => (int)($a['created'] ?? 0),
+    'seen' => (int)($a['seen'] ?? 0),
+    'owner' => false,
+  ];
+}
 function public_acc(array $a): array {
+  $nick = (string)($a['nick'] ?? '');
   return [
     'num' => (string)($a['num'] ?? ''),
-    'nick' => (string)($a['nick'] ?? ''),
+    'pid' => account_id($a),
+    'nick' => $nick,
     'name' => (string)($a['name'] ?? ''),
     'username' => (string)($a['username'] ?? ''),
+    'country' => (string)($a['country'] ?? ''),
+    'price' => (int)($a['price'] ?? 0),
+    'bal' => (int)($a['bal'] ?? 0),
     'created' => (int)($a['created'] ?? 0),
     'seen' => (int)($a['seen'] ?? 0),
     'premium' => (bool)($a['premium'] ?? false),
@@ -860,8 +1327,15 @@ function public_acc(array $a): array {
     'linked' => (string)($a['chat'] ?? '0') !== '0',
   ];
 }
+function admin_acc(array $a): array {
+  $p = public_acc($a);
+  $p['chat'] = (string)($a['chat'] ?? '0');
+  return $p;
+}
 
 /* ---------------------------- роутинг ---------------------------- */
+
+migrate_account_pids();
 
 $a = (string)($_GET['a'] ?? ($_POST['a'] ?? ''));
 if (PHP_SAPI === 'cli' && !empty($argv[1])) $a = (string)$argv[1];
@@ -966,6 +1440,25 @@ if ($a === 'info') {
   out(['ok' => true, 'bot' => botName(), 'configured' => configured(), 'mode' => hookMode() ? 'hook' : 'poll']);
 }
 
+if ($a === 'account') {
+  $acc = acc_find((string)($in['nick'] ?? ($in['num'] ?? ($in['id'] ?? ''))));
+  if (!$acc) fail('not_found');
+  if (!empty($acc['blocked'])) fail('blocked');
+  out([
+    'ok' => true,
+    'account' => [
+      'num' => (string)($acc['num'] ?? ''),
+      'nick' => (string)($acc['nick'] ?? ''),
+      'pid' => account_id($acc),
+      'bal' => (int)($acc['bal'] ?? 0),
+      'premium' => (bool)($acc['premium'] ?? false),
+      'rank' => (int)($acc['rank'] ?? 0),
+      'verified' => (bool)($acc['verified'] ?? false),
+    ],
+    'currency' => $CURRENCY,
+  ]);
+}
+
 if ($a === 'req') {
   if (!configured()) fail('off');
   $value = (string)($in['num'] ?? ($in['nick'] ?? ($in['login'] ?? '')));
@@ -1005,6 +1498,7 @@ if ($a === 'verify') {
   touch_account($num);
   $acc = acc_by_num($num) ?: $acc;
   $fb = ensure_fb($num);
+  fb_sync_account($acc);
   out(['ok' => true, 'account' => public_acc($acc), 'fb' => $fb, 'bot' => botName()]);
 }
 
@@ -1012,16 +1506,154 @@ if ($a === 'verify') {
 
 if ($a === 'admin_login') {
   $pass = (string)($in['password'] ?? '');
-  if ($ADMIN_PASS === '' || $pass === '' || !hash_equals($ADMIN_PASS, $pass)) {
+  $name = trim((string)($in['name'] ?? ''));
+  if ($pass === '') {
     usleep(350000);
     fail('pass', [], 401);
   }
-  ev('admin', '', 'вход в админку');
-  out(['ok' => true, 'token' => admin_token(), 'bot' => botName()]);
+  $ownerName = $ADMIN_NAME !== '' ? $ADMIN_NAME : 'Главный';
+  $isOwnerName = $name === '' || (function_exists('mb_strtolower')
+    ? mb_strtolower($name) === mb_strtolower($ownerName)
+    : strcasecmp($name, $ownerName) === 0);
+  if ($isOwnerName && $ADMIN_PASS !== '' && hash_equals($ADMIN_PASS, $pass)) {
+    ev('admin', '', 'вход в админку: ' . $ownerName);
+    out([
+      'ok' => true,
+      'token' => admin_token($ownerName, true),
+      'bot' => botName(),
+      'currency' => $CURRENCY,
+      'admin' => ['name' => $ownerName, 'owner' => true],
+    ]);
+  }
+  if ($name !== '') {
+    $admin = admin_find($name);
+    if ($admin && password_verify($pass, (string)($admin['hash'] ?? ''))) {
+      $list = admins();
+      foreach ($list as $i => $item) {
+        if (strcasecmp((string)($item['name'] ?? ''), (string)$admin['name']) === 0) {
+          $list[$i]['seen'] = now();
+        }
+      }
+      save_admins($list);
+      ev('admin', '', 'вход в админку: ' . (string)$admin['name']);
+      out([
+        'ok' => true,
+        'token' => admin_token((string)$admin['name'], false),
+        'bot' => botName(),
+        'currency' => $CURRENCY,
+        'admin' => ['name' => (string)$admin['name'], 'owner' => false],
+      ]);
+    }
+  }
+  usleep(350000);
+  fail('pass', [], 401);
 }
 
 if (str_starts_with($a, 'admin_')) {
   require_admin();
+}
+
+if ($a === 'admin_me') {
+  $ownerName = $ADMIN_NAME !== '' ? $ADMIN_NAME : 'Главный';
+  $list = [['name' => $ownerName, 'created' => 0, 'seen' => now(), 'owner' => true]];
+  if (admin_owner()) {
+    foreach (admins() as $admin) $list[] = admin_public($admin);
+  }
+  out([
+    'ok' => true,
+    'admin' => ['name' => admin_current_name(), 'owner' => admin_owner()],
+    'currency' => $CURRENCY,
+    'admins' => admin_owner() ? $list : [],
+  ]);
+}
+
+if ($a === 'admin_create') {
+  require_owner();
+  $name = trim((string)($in['name'] ?? ''));
+  $pass = (string)($in['password'] ?? '');
+  $ownerName = $ADMIN_NAME !== '' ? $ADMIN_NAME : 'Главный';
+  if (!admin_name_ok($name)) fail('admin_name');
+  if (strlen($pass) < 6) fail('admin_pass');
+  $ownerLower = function_exists('mb_strtolower') ? mb_strtolower($ownerName) : strtolower($ownerName);
+  $nameLower = function_exists('mb_strtolower') ? mb_strtolower($name) : strtolower($name);
+  if ($nameLower === $ownerLower || admin_find($name)) fail('admin_busy');
+  $list = admins();
+  $list[] = [
+    'name' => $name,
+    'hash' => password_hash($pass, PASSWORD_DEFAULT),
+    'created' => now(),
+    'seen' => 0,
+    'by' => admin_current_name(),
+  ];
+  save_admins($list);
+  ev('admin', '', 'создан админ: ' . $name);
+  out(['ok' => true, 'admin' => ['name' => $name, 'owner' => false]]);
+}
+
+if ($a === 'admin_remove') {
+  require_owner();
+  $name = trim((string)($in['name'] ?? ''));
+  $ownerName = $ADMIN_NAME !== '' ? $ADMIN_NAME : 'Главный';
+  if ($name === '' || strcasecmp($name, $ownerName) === 0) fail('admin_owner');
+  $list = admins();
+  $next = [];
+  $removed = false;
+  foreach ($list as $admin) {
+    if (strcasecmp((string)($admin['name'] ?? ''), $name) === 0) {
+      $removed = true;
+      continue;
+    }
+    $next[] = $admin;
+  }
+  if (!$removed) fail('not_found');
+  save_admins($next);
+  ev('admin', '', 'удалён админ: ' . $name);
+  out(['ok' => true]);
+}
+
+if ($a === 'admin_password') {
+  require_owner();
+  $name = trim((string)($in['name'] ?? ''));
+  $pass = (string)($in['password'] ?? '');
+  if (strlen($pass) < 6) fail('admin_pass');
+  $list = admins();
+  $found = false;
+  foreach ($list as $i => $admin) {
+    if (strcasecmp((string)($admin['name'] ?? ''), $name) === 0) {
+      $list[$i]['hash'] = password_hash($pass, PASSWORD_DEFAULT);
+      $found = true;
+    }
+  }
+  if (!$found) fail('not_found');
+  save_admins($list);
+  ev('admin', '', 'сменён пароль админа: ' . $name);
+  out(['ok' => true]);
+}
+
+if ($a === 'admin_gift_upload') {
+  require_admin();
+  $name = (string)($in['name'] ?? '');
+  $data = (string)($in['data'] ?? '');
+  if (!preg_match('#^data:image/(webp|png|jpe?g);base64,#i', $data, $match)) fail('upload_type');
+  $bin = base64_decode(substr($data, strlen($match[0])), true);
+  if ($bin === false || $bin === '') fail('upload_type');
+  if (strlen($bin) > 1500000) fail('upload_size');
+  $info = @getimagesizefromstring($bin);
+  if (!$info || !in_array((int)$info[2], [IMAGETYPE_WEBP, IMAGETYPE_PNG, IMAGETYPE_JPEG], true)) fail('upload_type');
+  $ext = (int)$info[2] === IMAGETYPE_JPEG ? 'jpg' : ((int)$info[2] === IMAGETYPE_PNG ? 'png' : 'webp');
+  $dir = __DIR__ . '/gifts';
+  if (!is_dir($dir) && !@mkdir($dir, 0755, true)) fail('upload_write');
+  $slug = preg_replace('/[^a-z0-9_-]+/i', '_', (string)pathinfo($name, PATHINFO_FILENAME));
+  $slug = trim(substr((string)$slug, 0, 40), '_') ?: 'gift';
+  $file = $slug . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
+  if (@file_put_contents($dir . '/' . $file, $bin) === false) fail('upload_write');
+  $base = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/tgbot.php'))), '/');
+  out([
+    'ok' => true,
+    'url' => $base . '/gifts/' . $file,
+    'file' => $file,
+    'size' => strlen($bin),
+  ]);
 }
 
 if ($a === 'admin_stats') {
@@ -1054,6 +1686,7 @@ if ($a === 'admin_stats') {
       'codes' => $active,
     ],
     'bot' => botName(),
+    'currency' => $CURRENCY,
     'configured' => configured(),
     'mode' => hookMode() ? 'hook' : 'poll',
     'webhook' => is_array($wh) ? ['url' => (string)($wh['url'] ?? '')] : null,
@@ -1071,6 +1704,8 @@ if ($a === 'admin_users') {
     $all = array_values(array_filter($all, function ($acc) use ($ql) {
       $hay = mb_strtolower(implode(' ', [
         (string)($acc['num'] ?? ''),
+        (string)($acc['chat'] ?? ''),
+        account_id($acc),
         (string)($acc['nick'] ?? ''),
         (string)($acc['name'] ?? ''),
         (string)($acc['username'] ?? ''),
@@ -1086,20 +1721,297 @@ if ($a === 'admin_users') {
     'total' => $total,
     'page' => $page,
     'pages' => max(1, (int)ceil($total / $limit)),
-    'users' => array_map('public_acc', $slice),
+    'users' => array_map('admin_acc', $slice),
   ]);
 }
 
 if ($a === 'admin_user') {
-  $acc = acc_find((string)($in['num'] ?? ''));
+  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? ($in['q'] ?? ''))));
   if (!$acc) fail('not_found');
   $codes = rd('codes', []);
   $c = is_array($codes) ? ($codes[(string)$acc['num']] ?? null) : null;
   out([
     'ok' => true,
-    'user' => public_acc($acc),
+    'user' => admin_acc($acc),
+    'currency' => $CURRENCY,
     'code' => $c ? ['until' => (int)($c['e'] ?? 0), 'active' => (int)($c['e'] ?? 0) > now() && !empty($c['h'])] : null,
   ]);
+}
+
+if ($a === 'admin_lookup') {
+  $acc = acc_by_any((string)($in['id'] ?? ($in['q'] ?? '')));
+  if (!$acc) fail('not_found');
+  out(['ok' => true, 'user' => admin_acc($acc), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_issue_user') {
+  $chat = trim((string)($in['chat'] ?? ''));
+  if ($chat !== '' && !preg_match('/^-?\d{5,20}$/', $chat)) fail('chat');
+  $name = trim((string)($in['name'] ?? ''));
+  $nick = trim((string)($in['nick'] ?? ''));
+  $country = trim((string)($in['country'] ?? ''));
+  $num = trim((string)($in['num'] ?? ''));
+  $price = max(0, (int)($in['price'] ?? 0));
+  $balance = max(0, (int)($in['bal'] ?? ($in['balance'] ?? 0)));
+  $res = create_account_ex($chat, $name, '', $country, $num, $nick, $price, $balance);
+  if (isset($res['err'])) {
+    $extra = [];
+    if (isset($res['account']) && is_array($res['account'])) $extra['user'] = admin_acc($res['account']);
+    fail((string)$res['err'], $extra);
+  }
+  $acc = $res['account'];
+  $sent = false;
+  if (!empty($in['send']) && (string)($acc['chat'] ?? '0') !== '0') {
+    $r = send_code_message($acc, true);
+    $sent = (bool)$r['ok'];
+  }
+  out(['ok' => true, 'user' => admin_acc($acc), 'sent' => $sent, 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_issue_number') {
+  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  if (!$acc) fail('not_found');
+  $old = (string)$acc['num'];
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$old])) { unlock($h); fail('not_found'); }
+  $country = trim((string)($in['country'] ?? ''));
+  $num = (string)preg_replace('/\D+/', '', (string)($in['number'] ?? ($in['new_num'] ?? '')));
+  if ($num === '') {
+    $num = new_num($country !== '' ? $country : (string)($all[$old]['country'] ?? ''));
+    if ($num === null) { unlock($h); fail('no_numbers'); }
+  } elseif (!preg_match('/^\d{1,15}$/', $num) || $num === str_repeat('0', strlen($num))) {
+    unlock($h);
+    fail('num');
+  } elseif ($num !== $old && isset($all[$num])) {
+    unlock($h);
+    fail('num_busy');
+  }
+  if ($num === $old) {
+    $same = $all[$old];
+    unlock($h);
+    out(['ok' => true, 'user' => admin_acc($same), 'same' => true, 'currency' => $CURRENCY]);
+  }
+  if ($country === '') $country = country_id_by_num($num);
+  if ($country === '') $country = (string)($all[$old]['country'] ?? '');
+  $c = countries()[$country] ?? null;
+  $acc = $all[$old];
+  unset($all[$old]);
+  $acc['num'] = $num;
+  $acc['cc'] = $c ? (string)$c['cc'] : '';
+  $acc['country'] = $c ? $country : '';
+  if (empty($acc['fbe'])) $acc['fbe'] = 'p' . $num . '.' . now() . '@palagram.app';
+  $all[$num] = $acc;
+  save_accounts($all);
+  $codes = rd('codes', []);
+  if (is_array($codes)) {
+    unset($codes[$old]);
+    wr('codes', $codes);
+  }
+  unlock($h);
+  ev('number', $num, 'выдан номер ' . fmt_num($num) . ' · ID ' . account_id($acc));
+  fb_sync_account($acc);
+  $sent = false;
+  if (!empty($in['send']) && (string)($acc['chat'] ?? '0') !== '0') {
+    $r = send_code_message($acc, true);
+    $sent = (bool)$r['ok'];
+  }
+  out(['ok' => true, 'user' => admin_acc($acc), 'sent' => $sent, 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_issue_nick') {
+  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  if (!$acc) fail('not_found');
+  $nick = ltrim(trim((string)($in['nick'] ?? ($in['value'] ?? ''))), '@');
+  if (!valid_nick($nick)) fail('nick');
+  $old = (string)$acc['num'];
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$old])) { unlock($h); fail('not_found'); }
+  if (strtolower((string)($all[$old]['nick'] ?? '')) === strtolower($nick)) {
+    $same = $all[$old];
+    unlock($h);
+    out(['ok' => true, 'user' => admin_acc($same), 'same' => true, 'currency' => $CURRENCY]);
+  }
+  foreach ($all as $k => $o) {
+    if ((string)$k !== $old && strtolower((string)($o['nick'] ?? '')) === strtolower($nick)) {
+      unlock($h);
+      fail('nick_busy');
+    }
+  }
+  $all[$old]['nick'] = $nick;
+  save_accounts($all);
+  unlock($h);
+  $acc = $all[$old];
+  fb_sync_account($acc);
+  ev('nick', $old, 'выдан ник @' . $nick . ' · ID ' . account_id($acc));
+  out(['ok' => true, 'user' => admin_acc($acc), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_balance') {
+  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  if (!$acc) fail('not_found');
+  $num = (string)$acc['num'];
+  $amount = (int)($in['amount'] ?? ($in['bal'] ?? 0));
+  $mode = (string)($in['mode'] ?? 'add');
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('not_found'); }
+  $before = (int)($all[$num]['bal'] ?? 0);
+  $after = $mode === 'set' ? max(0, $amount) : max(0, $before + $amount);
+  $all[$num]['bal'] = $after;
+  save_accounts($all);
+  $updated = $all[$num];
+  unlock($h);
+  fb_sync_account($updated);
+  ev('balance', $num, 'баланс @' . $updated['nick'] . ': ' . fmt_grams($before) . ' → ' . fmt_grams($after));
+  out(['ok' => true, 'user' => admin_acc($updated), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_lots') {
+  out(['ok' => true, 'lots' => lots_public(), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_lot_add') {
+  $kind = (string)($in['kind'] ?? 'num');
+  $kind = $kind === 'nick' ? 'nick' : 'num';
+  $price = max(0, (int)($in['price'] ?? 0));
+  $value = $kind === 'nick'
+    ? ltrim(trim((string)($in['value'] ?? '')), '@')
+    : (string)preg_replace('/\D+/', '', (string)($in['value'] ?? ''));
+  $l = lots();
+  if ($kind === 'nick') {
+    if (!valid_nick($value)) fail('nick');
+    if (acc_by_nick($value)) fail('nick_busy');
+    if (isset($l['nicks'][strtolower($value)])) fail('exists');
+  } else {
+    if ($value === '') {
+      $value = (string)new_num((string)($in['country'] ?? ''));
+      if ($value === '') fail('no_numbers');
+      $tries = 0;
+      while (isset($l['numbers'][$value]) && $tries < 40) {
+        $value = (string)new_num((string)($in['country'] ?? ''));
+        $tries++;
+      }
+    }
+    if (!preg_match('/^\d{1,15}$/', $value) || $value === str_repeat('0', strlen($value))) fail('num');
+    if (acc_by_num($value)) fail('num_busy');
+    if (isset($l['numbers'][$value])) fail('exists');
+  }
+  $lot = [
+    'price' => $price,
+    'owner' => '',
+    'owner_id' => '',
+    'created' => now(),
+  ];
+  if ($kind === 'nick') {
+    $lot['nick'] = $value;
+    $l['nicks'][strtolower($value)] = $lot;
+  } else {
+    $lot['num'] = $value;
+    $l['numbers'][$value] = $lot;
+  }
+  save_lots($l);
+  ev('lot_add', '', ($kind === 'nick' ? '@' . $value : fmt_num($value)) . ' · ' . fmt_grams($price));
+  out(['ok' => true, 'lots' => lots_public(), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_lot_price') {
+  $kind = (string)($in['kind'] ?? 'num');
+  $kind = $kind === 'nick' ? 'nick' : 'num';
+  $value = $kind === 'nick'
+    ? strtolower(ltrim(trim((string)($in['value'] ?? '')), '@'))
+    : (string)preg_replace('/\D+/', '', (string)($in['value'] ?? ''));
+  $price = max(0, (int)($in['price'] ?? 0));
+  $l = lots();
+  if ($kind === 'nick') {
+    if (!isset($l['nicks'][$value])) fail('not_found');
+    $l['nicks'][$value]['price'] = $price;
+  } else {
+    if (!isset($l['numbers'][$value])) fail('not_found');
+    $l['numbers'][$value]['price'] = $price;
+  }
+  save_lots($l);
+  ev('lot_price', '', ($kind === 'nick' ? '@' . $value : $value) . ' · ' . fmt_grams($price));
+  out(['ok' => true, 'lots' => lots_public(), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_lot_delete') {
+  $kind = (string)($in['kind'] ?? 'num');
+  $kind = $kind === 'nick' ? 'nick' : 'num';
+  $value = $kind === 'nick'
+    ? strtolower(ltrim(trim((string)($in['value'] ?? '')), '@'))
+    : (string)preg_replace('/\D+/', '', (string)($in['value'] ?? ''));
+  $l = lots();
+  if ($kind === 'nick') unset($l['nicks'][$value]);
+  else unset($l['numbers'][$value]);
+  save_lots($l);
+  ev('lot_delete', '', $value);
+  out(['ok' => true, 'lots' => lots_public(), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_lot_grant') {
+  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  if (!$acc) fail('not_found');
+  $kind = (string)($in['kind'] ?? 'num');
+  $kind = $kind === 'nick' ? 'nick' : 'num';
+  $value = $kind === 'nick'
+    ? strtolower(ltrim(trim((string)($in['value'] ?? '')), '@'))
+    : (string)preg_replace('/\D+/', '', (string)($in['value'] ?? ''));
+  $l = lots();
+  if ($kind === 'nick') {
+    if (!isset($l['nicks'][$value])) fail('lot_not_found');
+    if ((string)($l['nicks'][$value]['owner'] ?? '') !== '') fail('lot_taken');
+  } else {
+    if (!isset($l['numbers'][$value])) fail('lot_not_found');
+    if ((string)($l['numbers'][$value]['owner'] ?? '') !== '') fail('lot_taken');
+  }
+  $num = (string)$acc['num'];
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('not_found'); }
+  if ($kind === 'nick') {
+    foreach ($all as $k => $o) {
+      if ((string)$k !== $num && strtolower((string)($o['nick'] ?? '')) === $value) {
+        unlock($h);
+        fail('nick_busy');
+      }
+    }
+    $all[$num]['nick'] = $value;
+  } else {
+    if ($num !== $value && isset($all[$value])) { unlock($h); fail('num_busy'); }
+    $oldNum = $num;
+    $c = num_country($value);
+    $a = $all[$num];
+    unset($all[$num]);
+    $a['num'] = $value;
+    $a['cc'] = $c ? (string)$c['cc'] : '';
+    $a['country'] = $c ? (string)$c['id'] : '';
+    $all[$value] = $a;
+    $codes = rd('codes', []);
+    if (is_array($codes)) {
+      unset($codes[$oldNum]);
+      wr('codes', $codes);
+    }
+    $num = $value;
+  }
+  save_accounts($all);
+  unlock($h);
+  $updated = $all[$num];
+  $l = lots();
+  if ($kind === 'nick') {
+    $l['nicks'][$value]['owner'] = (string)$updated['nick'];
+    $l['nicks'][$value]['owner_id'] = account_id($updated);
+    $l['nicks'][$value]['granted'] = now();
+  } else {
+    $l['numbers'][$value]['owner'] = (string)$updated['nick'];
+    $l['numbers'][$value]['owner_id'] = account_id($updated);
+    $l['numbers'][$value]['granted'] = now();
+  }
+  save_lots($l);
+  fb_sync_account($updated);
+  ev('lot_grant', $num, ($kind === 'nick' ? '@' . $value : fmt_num($value)) . ' → @' . $updated['nick']);
+  out(['ok' => true, 'user' => admin_acc($updated), 'lots' => lots_public(), 'currency' => $CURRENCY]);
 }
 
 if ($a === 'admin_update') {
@@ -1138,7 +2050,8 @@ if ($a === 'admin_update') {
   $updated = $all[$num];
   unlock($h);
   ev('admin_update', $num, 'изменён аккаунт @' . $updated['nick']);
-  out(['ok' => true, 'user' => public_acc($updated)]);
+  fb_sync_account($updated);
+  out(['ok' => true, 'user' => admin_acc($updated), 'currency' => $CURRENCY]);
 }
 
 if ($a === 'admin_reset') {
@@ -1177,6 +2090,7 @@ if ($a === 'admin_delete') {
   wr('codes', $codes);
   unlock($h);
   ev('admin_delete', $num, 'удалён @' . $old['nick']);
+  fb_delete_account(account_id($old));
   out(['ok' => true]);
 }
 

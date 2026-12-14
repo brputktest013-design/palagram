@@ -21,6 +21,12 @@ pub struct User {
     pub hue: u16,
     pub seen: f64,
     pub views: u64,
+    /// Баланс в граммах. Живёт на сервере бота, в Firebase-профиль не пишется.
+    #[serde(skip)]
+    pub bal: u64,
+    /// Постоянный публичный ID. Приходит с сервера бота, не зависит от ника.
+    #[serde(skip)]
+    pub pid: String,
     pub bot: bool,
     pub sys: bool,
     pub owner: Option<String>,
@@ -50,6 +56,8 @@ impl Default for User {
             hue: 0,
             seen: 0.0,
             views: 0,
+            bal: 0,
+            pid: String::new(),
             bot: false,
             sys: false,
             owner: None,
@@ -173,6 +181,34 @@ impl Default for Post {
     }
 }
 
+/// Подарок из каталога «Дроп подарков».
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Gift {
+    pub id: String,
+    /// Эмодзи-заглушка, если нет картинки.
+    pub e: String,
+    pub n: String,
+    /// Путь к картинке относительно сайта, например `gifts/g_heart.webp`.
+    pub img: String,
+    /// Цена в CORD (для совместимости с дропом; в Palagram не списывается).
+    pub p: i64,
+    /// Выложен ли подарок всем.
+    pub live: bool,
+    pub ts: f64,
+}
+
+/// Подарок, выданный конкретному пользователю.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct GiftClaim {
+    pub id: String,
+    pub e: String,
+    pub n: String,
+    pub img: String,
+    pub ts: f64,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -219,6 +255,10 @@ pub struct AppState {
     pub feed: Vec<Post>,
     pub groups: HashMap<String, Group>,
     pub set: Settings,
+    /// Каталог подарков, который заполняет админка.
+    pub gifts: HashMap<String, Gift>,
+    /// Подарки текущего пользователя.
+    pub my_gifts: Vec<GiftClaim>,
 }
 
 impl AppState {
@@ -245,6 +285,8 @@ impl AppState {
         for msgs in self.msgs.values_mut() {
             msgs.sort_by_key(|m| m.id);
         }
+        self.my_gifts
+            .sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
         self
     }
 
@@ -344,6 +386,8 @@ pub fn robot_user() -> User {
         hue: 200,
         seen: 0.0,
         views: 0,
+        bal: 0,
+        pid: String::new(),
         bot: true,
         sys: true,
         owner: None,
@@ -372,6 +416,13 @@ pub fn group_key(id: &str) -> String {
 pub fn hue(name: &str) -> u16 {
     let sum: u32 = name.chars().map(|c| c as u32 * 7).sum();
     (sum % 300) as u16
+}
+
+/// Публичный ID Palagram: 9 цифр, тот же, что считает сервер бота.
+pub fn pid(nick: &str) -> String {
+    let hash = code_hash(nick, "id");
+    let value = u64::from_str_radix(&hash, 16).unwrap_or(0) % 1_000_000_000;
+    format!("{value:09}")
 }
 
 pub fn code_hash(nick: &str, code: &str) -> String {
