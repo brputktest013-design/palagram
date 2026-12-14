@@ -107,7 +107,7 @@ fn api_base() -> String {
         })
         .filter(|value| !value.trim().is_empty())
         .map(|value| value.trim().to_string())
-        .unwrap_or_else(|| "tgbot.php".into())
+        .unwrap_or_else(|| "https://gramcord.online/palagram/tgbot.php".into())
 }
 
 fn api_endpoint(action: &str) -> String {
