@@ -157,7 +157,7 @@ class MainActivity : AppCompatActivity() {
 
     private fun entryUrl(): String {
         if (BuildConfig.BUNDLED_WEB) {
-            return "https://appassets.androidplatform.net/assets/www/index.html"
+            return "https://appassets.androidplatform.net/assets/www/index.html?v=${BuildConfig.VERSION_CODE}"
         }
         val separator = if (BuildConfig.WEB_URL.contains("?")) "&" else "?"
         return BuildConfig.WEB_URL + separator + "v=" + System.currentTimeMillis()
