@@ -576,11 +576,8 @@ fn ToastBar() -> impl IntoView {
 #[component]
 fn Login() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
-    let mode = RwSignal::new(0u8);
     let number = RwSignal::new(String::new());
     let bot_code = RwSignal::new(String::new());
-    let nickname = RwSignal::new(String::new());
-    let local_code = RwSignal::new(String::new());
     let error = RwSignal::new(String::new());
     let notice = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
@@ -620,7 +617,7 @@ fn Login() -> impl IntoView {
         });
     };
 
-    let bot_submit = move || {
+    let submit = move || {
         let value = number.get().trim().to_string();
         let code = bot_code.get().trim().to_string();
         let digits = value.chars().all(|c| c.is_ascii_digit());
@@ -650,190 +647,69 @@ fn Login() -> impl IntoView {
         });
     };
 
-    let local_submit = move || {
-        let nick = nickname.get().trim().to_string();
-        let pass = local_code.get();
-        let count = nick.chars().count();
-        if !(3..=20).contains(&count) || !nick.chars().all(|c| c.is_alphanumeric() || c == '_') {
-            error.set("Никнейм: 3–20 символов, буквы, цифры и «_».".into());
-            return;
-        }
-        if pass.chars().count() < 4 {
-            error.set("Код доступа — минимум 4 символа.".into());
-            return;
-        }
-        let existing = ctx.state.with(|s| {
-            s.users
-                .keys()
-                .find(|key| key.to_lowercase() == nick.to_lowercase())
-                .cloned()
-        });
-        if let Some(key) = existing {
-            let valid = ctx
-                .state
-                .with(|s| s.users.get(&key).is_some_and(|u| u.h == code_hash(&key, &pass)));
-            if !valid {
-                error.set("Неверный код (или этот ник уже занят).".into());
-                return;
-            }
-            crate::firebase::clear_login();
-            storage::save_me(Some(&key));
-            ctx.me.set(Some(key));
-            ctx.page.set(1);
-            ctx.open_chat.set(None);
-            error.set(String::new());
-        } else {
-            let owner = nick.to_lowercase() == OWNER;
-            let user = User {
-                n: nick.clone(),
-                dn: nick.clone(),
-                h: code_hash(&nick, &pass),
-                ts: now_ms(),
-                rank: if owner { 10 } else { 0 },
-                ver: owner,
-                prem: owner,
-                bio: if owner {
-                    "Создатель Palagram. Пишу на Rust и делаю интерфейсы.".into()
-                } else {
-                    String::new()
-                },
-                hue: hue(&nick),
-                seen: now_ms(),
-                ..Default::default()
-            };
-            ctx.state.update(|s| {
-                s.users.insert(nick.clone(), user);
-            });
-            crate::firebase::clear_login();
-            storage::save_me(Some(&nick));
-            ctx.me.set(Some(nick));
-            ctx.page.set(1);
-            ctx.open_chat.set(None);
-            error.set(String::new());
-        }
-    };
-
     view! {
         <section id="login">
             <form
                 class="glass"
                 on:submit=move |ev| {
                     ev.prevent_default();
-                    if mode.get_untracked() == 0 {
-                        bot_submit();
-                    } else {
-                        local_submit();
-                    }
+                    submit();
                 }
             >
                 <div class="brand">{icon("chat", 34, true)}</div>
                 <h1>"Palagram"</h1>
-                <div class="chips" style="justify-content:center;margin:0 0 14px">
-                    <button
-                        type="button"
-                        class=move || if mode.get() == 0 { "chip on" } else { "chip" }
-                        on:click=move |_| {
-                            mode.set(0);
-                            error.set(String::new());
-                            notice.set(String::new());
-                        }
-                    >
-                        "Код из бота"
-                    </button>
-                    <button
-                        type="button"
-                        class=move || if mode.get() == 1 { "chip on" } else { "chip" }
-                        on:click=move |_| {
-                            mode.set(1);
-                            error.set(String::new());
-                            notice.set(String::new());
-                        }
-                    >
-                        "Локально"
-                    </button>
-                </div>
-                <Show
-                    when=move || mode.get() == 0
-                    fallback=move || {
-                        view! {
-                            <p>"Вход по нику и коду, которые сохранены на этом устройстве."</p>
-                            <input
-                                class="fld"
-                                placeholder="Никнейм"
-                                autocomplete="off"
-                                maxlength="20"
-                                prop:value=move || nickname.get()
-                                on:input=move |ev| nickname.set(event_target_value(&ev))
-                            />
-                            <input
-                                class="fld"
-                                placeholder="Код доступа"
-                                type="password"
-                                autocomplete="off"
-                                prop:value=move || local_code.get()
-                                on:input=move |ev| local_code.set(event_target_value(&ev))
-                            />
-                            <div class="note">"Локальный вход работает без сервера."</div>
-                        }
-                    }
-                >
-                    <p>"Откройте Telegram-бота, получите номер и код, затем введите их здесь."</p>
-                    <input
-                        class="fld"
-                        placeholder="Номер из бота"
-                        inputmode="numeric"
-                        autocomplete="off"
-                        maxlength="12"
-                        prop:value=move || number.get()
-                        on:input=move |ev| number.set(event_target_value(&ev))
-                    />
-                    <input
-                        class="fld"
-                        placeholder="Код из бота"
-                        type="password"
-                        inputmode="numeric"
-                        autocomplete="one-time-code"
-                        maxlength="8"
-                        prop:value=move || bot_code.get()
-                        on:input=move |ev| bot_code.set(event_target_value(&ev))
-                    />
-                    <Show when=move || !notice.get().is_empty()>
-                        <div style="color:#5ff0a2;font-size:13px;padding:2px 2px 4px">
-                            {move || notice.get()}
-                        </div>
-                    </Show>
-                    <div class="err">{move || error.get()}</div>
-                    <button class="btn" disabled=move || busy.get()>
-                        {move || if busy.get() { "Проверяем…" } else { "Войти" }}
-                    </button>
-                    <div style="display:flex;gap:8px;margin-top:10px">
-                        <button
-                            type="button"
-                            class="chip"
-                            style="flex:1;justify-content:center"
-                            disabled=move || busy.get()
-                            on:click=move |_| request_code()
-                        >
-                            "Получить код"
-                        </button>
-                        <Show when=move || !bot.get().is_empty()>
-                            <a
-                                class="chip"
-                                style="flex:1;justify-content:center;text-decoration:none"
-                                target="_blank"
-                                rel="noopener"
-                                href=move || format!("https://t.me/{}", bot.get())
-                            >
-                                "Открыть бота"
-                            </a>
-                        </Show>
+                <p>"Откройте Telegram-бота, получите номер и код, затем введите их здесь."</p>
+                <input
+                    class="fld"
+                    placeholder="Номер из бота"
+                    inputmode="numeric"
+                    autocomplete="off"
+                    maxlength="12"
+                    prop:value=move || number.get()
+                    on:input=move |ev| number.set(event_target_value(&ev))
+                />
+                <input
+                    class="fld"
+                    placeholder="Код из бота"
+                    type="password"
+                    inputmode="numeric"
+                    autocomplete="one-time-code"
+                    maxlength="8"
+                    prop:value=move || bot_code.get()
+                    on:input=move |ev| bot_code.set(event_target_value(&ev))
+                />
+                <Show when=move || !notice.get().is_empty()>
+                    <div style="color:#5ff0a2;font-size:13px;padding:2px 2px 4px">
+                        {move || notice.get()}
                     </div>
-                    <div class="note">"Номер и код выдаёт Telegram-бот. Код действует 10 минут."</div>
                 </Show>
-                <Show when=move || mode.get() == 1>
-                    <div class="err">{move || error.get()}</div>
-                    <button class="btn" disabled=move || busy.get()>"Войти"</button>
-                </Show>
+                <div class="err">{move || error.get()}</div>
+                <button class="btn" disabled=move || busy.get()>
+                    {move || if busy.get() { "Проверяем…" } else { "Войти" }}
+                </button>
+                <div style="display:flex;gap:8px;margin-top:10px">
+                    <button
+                        type="button"
+                        class="chip"
+                        style="flex:1;justify-content:center"
+                        disabled=move || busy.get()
+                        on:click=move |_| request_code()
+                    >
+                        "Получить код"
+                    </button>
+                    <Show when=move || !bot.get().is_empty()>
+                        <a
+                            class="chip"
+                            style="flex:1;justify-content:center;text-decoration:none"
+                            target="_blank"
+                            rel="noopener"
+                            href=move || format!("https://t.me/{}", bot.get())
+                        >
+                            "Открыть бота"
+                        </a>
+                    </Show>
+                </div>
+                <div class="note">"Номер и код выдаёт Telegram-бот. Код действует 10 минут."</div>
             </form>
         </section>
     }
