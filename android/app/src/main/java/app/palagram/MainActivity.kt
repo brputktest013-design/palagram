@@ -67,6 +67,9 @@ class MainActivity : AppCompatActivity() {
 
         swipe = findViewById(R.id.swipe)
         web = findViewById(R.id.web)
+        // Свайп вниз не должен перезагружать страницу: иначе профиль
+        // сбрасывается наверх и вернуться к прежнему месту невозможно.
+        swipe.isEnabled = false
         swipe.setColorSchemeColors(Color.parseColor("#b98cff"))
         ota = OtaUpdater(this)
 
@@ -158,7 +161,6 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        swipe.setOnRefreshListener { web.reload() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
                 if (web.canGoBack()) web.goBack() else finish()
