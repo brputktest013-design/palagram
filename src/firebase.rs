@@ -8,6 +8,7 @@ use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -22,20 +23,24 @@ const SENT_KEY: &str = "palagram_fb_sent";
 
 #[derive(Clone, Debug, Deserialize)]
 pub struct Config {
-    #[serde(rename = "apiKey", alias = "api_key")]
+    #[serde(rename = "apiKey", alias = "api_key", default)]
     api_key: String,
-    #[serde(rename = "projectId", alias = "project_id")]
+    #[serde(rename = "projectId", alias = "project_id", default)]
     project_id: String,
+    #[serde(rename = "databaseURL", alias = "database_url", default)]
+    database_url: String,
     #[serde(default)]
     api: String,
 }
 
 impl Config {
     fn valid(&self) -> bool {
-        self.api_key.len() > 20
+        let rtdb = self.database_url.starts_with("https://");
+        let firestore = self.api_key.len() > 20
             && !self.api_key.contains("YOUR_")
             && !self.project_id.is_empty()
-            && !self.project_id.contains("YOUR_")
+            && !self.project_id.contains("YOUR_");
+        rtdb || firestore
     }
 }
 
@@ -424,6 +429,9 @@ async fn sync_once(
     let Some(name) = me.get_untracked() else {
         return Ok(());
     };
+    if !config.database_url.trim().is_empty() {
+        return sync_rtdb(state, &name, config).await;
+    }
     let auth = ensure_auth(config).await?;
     let user_docs = list_docs(&auth, config, "users").await?;
     let post_docs = list_docs(&auth, config, "posts").await?;
@@ -441,6 +449,145 @@ async fn sync_once(
 
     push_all(state, &name, config, &auth).await?;
     Ok(())
+}
+
+/* --------------------- Realtime Database (REST) --------------------- */
+
+async fn get_rtdb<T: DeserializeOwned>(url: &str) -> Result<Option<T>, String> {
+    let response = Request::get(url)
+        .send()
+        .await
+        .map_err(|error| format!("сеть: {error}"))?;
+    let status = response.status();
+    if status == 404 {
+        return Ok(None);
+    }
+    let text = response.text().await.unwrap_or_default();
+    if !(200..300).contains(&status) {
+        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let message = value
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("HTTP ошибка");
+        return Err(format!("{message} ({status})"));
+    }
+    if text.trim().is_empty() || text.trim() == "null" {
+        return Ok(None);
+    }
+    let value: Value =
+        serde_json::from_str(&text).map_err(|_| "Firebase вернул не JSON".to_string())?;
+    serde_json::from_value(value)
+        .map(Some)
+        .map_err(|error| format!("Разбор Firebase: {error}"))
+}
+
+async fn put_rtdb(
+    base: &str,
+    path: &str,
+    value: &Value,
+    sent: &mut HashMap<String, u64>,
+) -> Result<(), String> {
+    let raw = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    let key = format!("rtdb/{path}");
+    let signature = hash(&raw);
+    if sent.get(&key) == Some(&signature) {
+        return Ok(());
+    }
+    let url = format!("{base}/{path}");
+    send(
+        Request::put(&url)
+            .json(value)
+            .map_err(|error| error.to_string())?,
+    )
+    .await?;
+    sent.insert(key, signature);
+    Ok(())
+}
+
+async fn sync_rtdb(
+    state: RwSignal<AppState>,
+    me: &str,
+    config: &Config,
+) -> Result<(), String> {
+    let base = config.database_url.trim_end_matches('/');
+    let users: HashMap<String, User> = get_rtdb(&format!("{base}/palagram/users.json"))
+        .await?
+        .unwrap_or_default();
+    let posts: HashMap<String, Post> = get_rtdb(&format!("{base}/palagram/posts.json"))
+        .await?
+        .unwrap_or_default();
+    let messages: HashMap<String, HashMap<String, Msg>> =
+        get_rtdb(&format!("{base}/palagram/messages.json"))
+            .await?
+            .unwrap_or_default();
+
+    state.update(|s| {
+        merge_users(s, me, users.into_values().collect());
+        merge_posts(s, posts.into_values().collect());
+        let mut flat = Vec::new();
+        for (hex_chat, list) in messages {
+            if let Some(chat) = unhex(&hex_chat) {
+                for msg in list.into_values() {
+                    flat.push((chat.clone(), msg));
+                }
+            }
+        }
+        merge_messages(s, flat);
+    });
+
+    let snapshot = state.get_untracked();
+    let mut sent = load_sent();
+    if let Some(user) = snapshot.users.get(me) {
+        let value = serde_json::to_value(user).map_err(|error| error.to_string())?;
+        put_rtdb(
+            base,
+            &format!("palagram/users/{}.json", enc(me)),
+            &value,
+            &mut sent,
+        )
+        .await?;
+    }
+    for post in snapshot.feed.iter().rev().take(200) {
+        let value = serde_json::to_value(post).map_err(|error| error.to_string())?;
+        put_rtdb(
+            base,
+            &format!("palagram/posts/{}.json", post.id),
+            &value,
+            &mut sent,
+        )
+        .await?;
+    }
+    for (chat, messages) in snapshot.msgs.iter() {
+        let mine = chat.starts_with('#')
+            || chat.split('|').any(|part| part == me);
+        if !mine {
+            continue;
+        }
+        let chat_id = hex(chat);
+        for msg in messages.iter().rev().take(200) {
+            let value = serde_json::to_value(msg).map_err(|error| error.to_string())?;
+            put_rtdb(
+                base,
+                &format!("palagram/messages/{chat_id}/{}.json", msg.id),
+                &value,
+                &mut sent,
+            )
+            .await?;
+        }
+    }
+    save_sent(&sent);
+    Ok(())
+}
+
+fn unhex(value: &str) -> Option<String> {
+    if value.len() % 2 != 0 {
+        return None;
+    }
+    let mut bytes = Vec::with_capacity(value.len() / 2);
+    for index in (0..value.len()).step_by(2) {
+        bytes.push(u8::from_str_radix(&value[index..index + 2], 16).ok()?);
+    }
+    String::from_utf8(bytes).ok()
 }
 
 fn parse_docs<T: for<'de> Deserialize<'de>>(docs: &[Value]) -> Vec<T> {

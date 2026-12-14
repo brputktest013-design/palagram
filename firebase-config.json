@@ -1,9 +1,10 @@
 {
   "apiKey": "",
   "authDomain": "",
-  "projectId": "",
-  "storageBucket": "",
+  "projectId": "cord-c67ca",
+  "storageBucket": "cord-c67ca.firebasestorage.app",
   "messagingSenderId": "",
   "appId": "",
+  "databaseURL": "https://cord-c67ca-default-rtdb.firebaseio.com",
   "api": ""
 }

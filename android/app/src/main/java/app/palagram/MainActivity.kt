@@ -36,7 +36,7 @@ class MainActivity : AppCompatActivity() {
         }
         val data = result.data!!
         val uris = if (data.clipData != null) {
-            val count = data.clipData!!.count
+            val count = data.clipData!!.itemCount
             Array(count) { data.clipData!!.getItemAt(it).uri }
         } else if (data.data != null) {
             arrayOf(data.data!!)
