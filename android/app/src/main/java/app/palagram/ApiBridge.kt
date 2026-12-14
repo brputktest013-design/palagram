@@ -30,6 +30,9 @@ class ApiBridge(private val web: WebView) {
     @Volatile
     private var technicalUntil = 0L
 
+    @Volatile
+    private var lastTechnicalError = ""
+
     @JavascriptInterface
     fun request(url: String, method: String, body: String, id: String) {
         if (!allowed(url)) {
@@ -41,39 +44,47 @@ class ApiBridge(private val web: WebView) {
         Thread {
             val started = System.currentTimeMillis()
             val technicalFirst = started < technicalUntil
+            lastTechnicalError = ""
             var result: Pair<Int, String>? = null
             var primaryError = ""
-            var technicalError = ""
+            var usedTechnical = false
 
-            if (technicalFirst) {
-                result = tryTechnical(url, method, body)
-                if (result == null) technicalError = "technical failed"
+            val order = if (technicalFirst) {
+                listOf("technical", "technical", "primary")
+            } else {
+                listOf("primary", "technical", "technical")
             }
-
-            var usedTechnical = technicalFirst && result != null
-
-            if (result == null) {
-                try {
-                    val (status, text) = perform(url, method, body)
-                    if (text.trimStart().startsWith("{")) {
-                        result = status to text
-                    } else {
-                        primaryError = "HTTP $status"
+            for ((index, kind) in order.withIndex()) {
+                if (index > 0) {
+                    try {
+                        Thread.sleep(if (index == 1) 350L else 900L)
+                    } catch (_: InterruptedException) {
+                        break
                     }
-                } catch (error: Exception) {
-                    primaryError = error.javaClass.simpleName + ": " + (error.message ?: "")
-                    Log.e("PalagramNet", "primary fail $url $primaryError", error)
+                }
+                if (kind == "technical") {
+                    result = tryTechnical(url, method, body)
+                    if (result != null) {
+                        usedTechnical = true
+                        break
+                    }
+                } else {
+                    try {
+                        val (status, text) = perform(url, method, body)
+                        if (text.trimStart().startsWith("{")) {
+                            result = status to text
+                            break
+                        }
+                        primaryError = "HTTP $status"
+                    } catch (error: Exception) {
+                        primaryError = error.javaClass.simpleName + ": " + (error.message ?: "")
+                        Log.e("PalagramNet", "primary fail $url $primaryError", error)
+                    }
                 }
             }
 
             if (result == null) {
-                Log.i("PalagramNet", "fallback to technical host ($primaryError)")
-                result = tryTechnical(url, method, body)
-                if (result == null) technicalError = "technical failed"
-                else usedTechnical = true
-            }
-
-            if (result == null) {
+                val technicalError = lastTechnicalError.ifBlank { "technical failed" }
                 Log.e("PalagramNet", "fail $url $primaryError / $technicalError")
                 fail(id, listOf(primaryError, technicalError).filter { it.isNotBlank() }.joinToString(" / "))
                 return@Thread
@@ -101,8 +112,8 @@ class ApiBridge(private val web: WebView) {
     private fun perform(url: String, method: String, body: String): Pair<Int, String> {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             requestMethod = method.ifBlank { "GET" }
-            connectTimeout = 7_000
-            readTimeout = 14_000
+            connectTimeout = 5_000
+            readTimeout = 8_000
             instanceFollowRedirects = true
             useCaches = false
             setRequestProperty("Accept", "application/json")
@@ -169,6 +180,7 @@ class ApiBridge(private val web: WebView) {
             val decoded = if (chunked) dechunk(rawBody) else rawBody
             status to String(decoded, Charsets.UTF_8)
         } catch (error: Exception) {
+            lastTechnicalError = error.javaClass.simpleName + ": " + (error.message ?: "")
             Log.e(
                 "PalagramNet",
                 "technical fail ${error.javaClass.name}: ${error.message}",
