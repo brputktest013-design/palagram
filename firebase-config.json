@@ -6,5 +6,5 @@
   "messagingSenderId": "",
   "appId": "",
   "databaseURL": "https://cord-c67ca-default-rtdb.firebaseio.com",
-  "api": ""
+  "api": "https://gramcord.online/palagram/tgbot.php"
 }

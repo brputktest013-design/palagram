@@ -3,6 +3,15 @@
 Этот файл — чек-лист для владельца. Всё, что связано с PHP-ботом, админкой и
 хостингом, делается отдельно от Android-приложения.
 
+## 0. Текущий деплой
+
+- API: `https://gramcord.online/palagram/tgbot.php`
+- Админка: `https://gramcord.online/palagram/admin.html`
+- Бот: `@Isisisujesbot`
+- Вебхук включён, файлы лежат в `/www/gramcord.online/palagram/`.
+
+Пароль админки — в `config.php` на хостинге (и в локальном `server/config.php`).
+
 ## 1. Что загрузить на хостинг
 
 Нужен обычный хостинг с **PHP 8.0+** и **HTTPS**. Загрузите в одну папку:
@@ -75,7 +84,7 @@ https://ВАШ-ДОМЕН/tgbot.php?a=check
 {
   "projectId": "cord-c67ca",
   "databaseURL": "https://cord-c67ca-default-rtdb.firebaseio.com",
-  "api": "https://ВАШ-ДОМЕН/tgbot.php"
+  "api": "https://gramcord.online/palagram/tgbot.php"
 }
 ```
 

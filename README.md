@@ -55,7 +55,7 @@ php -S 127.0.0.1:8779
 {
   "projectId": "cord-c67ca",
   "databaseURL": "https://cord-c67ca-default-rtdb.firebaseio.com",
-  "api": "https://ВАШ-ДОМЕН/tgbot.php"
+  "api": "https://gramcord.online/palagram/tgbot.php"
 }
 ```
 
