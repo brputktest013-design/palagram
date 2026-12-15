@@ -3,8 +3,9 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Value};
-use std::cell::Cell;
-use std::collections::HashMap;
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlDivElement;
@@ -39,6 +40,17 @@ enum Modal {
 
 thread_local! {
     static LAST_ID: Cell<u64> = const { Cell::new(0) };
+    static FRESH_IDS: RefCell<HashSet<u64>> = RefCell::new(HashSet::new());
+}
+
+fn mark_fresh(id: u64) {
+    FRESH_IDS.with(|set| {
+        set.borrow_mut().insert(id);
+    });
+}
+
+fn take_fresh(id: u64) -> bool {
+    FRESH_IDS.with(|set| set.borrow_mut().remove(&id))
 }
 
 fn nid() -> u64 {
@@ -389,6 +401,27 @@ fn open_chat(ctx: Ctx, name: &str) {
     ctx.open_chat.set(Some(name.to_string()));
 }
 
+/// Закрывает чат с анимацией ухода вправо, как в Telegram.
+fn close_chat(ctx: Ctx) {
+    let Some(expected) = ctx.open_chat.get_untracked() else {
+        return;
+    };
+    let Some(element) = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.get_element_by_id("chat"))
+    else {
+        ctx.open_chat.set(None);
+        return;
+    };
+    let _ = element.class_list().add_1("closing");
+    spawn_local(async move {
+        gloo_timers::future::TimeoutFuture::new(220).await;
+        if ctx.open_chat.get_untracked().as_deref() == Some(expected.as_str()) {
+            ctx.open_chat.set(None);
+        }
+    });
+}
+
 fn send_message(ctx: Ctx, chat: &str, raw: &str) {
     let Some(me) = ctx.me.get_untracked() else {
         return;
@@ -399,14 +432,16 @@ fn send_message(ctx: Ctx, chat: &str, raw: &str) {
     }
     let key = ctx.state.with_untracked(|s| s.chat_key(&me, chat));
     let own = me == chat;
+    let id = nid();
     let message = Msg {
-        id: nid(),
+        id,
         f: me.clone(),
         x: text.clone(),
         t: now_time(),
         rd: own,
         ..Default::default()
     };
+    mark_fresh(id);
     ctx.state.update(|s| {
         s.msgs.entry(key).or_default().push(message);
     });
@@ -480,9 +515,11 @@ fn bot_reply(ctx: Ctx, me: String, text: String) {
         }
         let open = ctx.open_chat.get_untracked().as_deref() == Some(ROBOT);
         let key = dm_key(&me, ROBOT);
+        let id = nid();
+        mark_fresh(id);
         ctx.state.update(|s| {
             s.msgs.entry(key).or_default().push(Msg {
-                id: nid(),
+                id,
                 f: ROBOT.into(),
                 x: answer,
                 t: now_time(),
@@ -781,8 +818,8 @@ fn Login() -> impl IntoView {
 
     let request_code = move || {
         let value = phone_digits(&number.get());
-        if !(8..=15).contains(&value.chars().count()) {
-            error.set("Введите номер из бота (8–15 цифр).".into());
+        if !(1..=15).contains(&value.chars().count()) {
+            error.set("Введите номер из бота (1–15 цифр).".into());
             return;
         }
         error.set(String::new());
@@ -804,8 +841,8 @@ fn Login() -> impl IntoView {
         let value = phone_digits(&number.get());
         let code = bot_code.get().trim().to_string();
         let code_digits = code.chars().all(|c| c.is_ascii_digit());
-        if !(8..=15).contains(&value.chars().count()) {
-            error.set("Введите номер из бота (8–15 цифр).".into());
+        if !(1..=15).contains(&value.chars().count()) {
+            error.set("Введите номер из бота (1–15 цифр).".into());
             return;
         }
         if !(4..=8).contains(&code.chars().count()) || !code_digits {
@@ -886,7 +923,7 @@ fn Login() -> impl IntoView {
                             rel="noopener"
                             href=move || {
                                 let digits = phone_digits(&number.get());
-                                if (8..=15).contains(&digits.chars().count()) {
+                                if (1..=15).contains(&digits.chars().count()) {
                                     format!("https://t.me/{}?start={digits}", bot.get())
                                 } else {
                                     format!("https://t.me/{}", bot.get())
@@ -1814,14 +1851,42 @@ fn ChatView(name: String) -> impl IntoView {
         move || ctx.state.with(|s| s.messages(&me, &chat).len())
     };
 
+    let scroll_me = me.clone();
+    let scroll_chat = chat.clone();
+    let first_scroll = Cell::new(true);
+    let last_scrolled_id = Cell::new(0u64);
     Effect::new(move |_| {
         let _ = message_count();
         let node = scroller;
+        let first = first_scroll.replace(false);
+        let last_id = ctx.state.with(|s| {
+            s.messages(&scroll_me, &scroll_chat)
+                .last()
+                .map(|message| message.id)
+                .unwrap_or(0)
+        });
+        let own_last = ctx.state.with(|s| {
+            s.messages(&scroll_me, &scroll_chat)
+                .last()
+                .map(|message| message.f == scroll_me)
+                .unwrap_or(false)
+        });
+        let changed = last_id != last_scrolled_id.get();
+        last_scrolled_id.set(last_id);
         spawn_local(async move {
-            gloo_timers::future::TimeoutFuture::new(50).await;
+            gloo_timers::future::TimeoutFuture::new(if first { 60 } else { 30 }).await;
             if let Some(element) = node.get() {
                 let element: &HtmlDivElement = &element;
-                let _ = element.set_scroll_top(element.scroll_height());
+                let distance =
+                    element.scroll_height() - element.scroll_top() - element.client_height();
+                if first {
+                    let _ = element.set_scroll_top(element.scroll_height());
+                } else if changed && (distance < 240 || own_last) {
+                    let options = web_sys::ScrollToOptions::new();
+                    options.set_top(element.scroll_height() as f64);
+                    options.set_behavior(web_sys::ScrollBehavior::Smooth);
+                    let _ = element.scroll_to_with_scroll_to_options(&options);
+                }
             }
         });
     });
@@ -1882,11 +1947,133 @@ fn ChatView(name: String) -> impl IntoView {
         }
     };
 
+    // Свайп от левого края закрывает чат, как в Telegram.
+    // Rc<Cell<..>> нужен, чтобы все обработчики касаний видели одно состояние.
+    let swipe_x = Rc::new(Cell::new(0.0f64));
+    let swipe_y = Rc::new(Cell::new(0.0f64));
+    let swipe_track = Rc::new(Cell::new(false));
+    let swipe_active = Rc::new(Cell::new(false));
+
+    let start_x = swipe_x.clone();
+    let start_y = swipe_y.clone();
+    let start_track = swipe_track.clone();
+    let start_active = swipe_active.clone();
+    let touch_start = move |ev: web_sys::TouchEvent| {
+        start_track.set(false);
+        start_active.set(false);
+        let Some(element) = ev
+            .current_target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+        else {
+            return;
+        };
+        if element.class_list().contains("sel") {
+            return;
+        }
+        let Some(touch) = ev.touches().item(0) else {
+            return;
+        };
+        let x = touch.client_x() as f64;
+        let y = touch.client_y() as f64;
+        if x <= 44.0 {
+            start_track.set(true);
+            start_x.set(x);
+            start_y.set(y);
+        }
+    };
+
+    let move_x = swipe_x.clone();
+    let move_y = swipe_y.clone();
+    let move_track = swipe_track.clone();
+    let move_active = swipe_active.clone();
+    let touch_move = move |ev: web_sys::TouchEvent| {
+        if !move_track.get() {
+            return;
+        }
+        let Some(touch) = ev.touches().item(0) else {
+            return;
+        };
+        let dx = (touch.client_x() as f64 - move_x.get()).max(0.0);
+        let dy = (touch.client_y() as f64 - move_y.get()).abs();
+        if !move_active.get() {
+            if dx < 12.0 || dy > dx * 1.15 {
+                return;
+            }
+            move_active.set(true);
+        }
+        if let Some(element) = ev
+            .current_target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let style = element.style();
+            let _ = style.set_property("transition", "none");
+            let _ =
+                style.set_property("transform", &format!("translate3d({:.0}px,0,0)", dx * 0.92));
+        }
+    };
+
+    let end_x = swipe_x.clone();
+    let end_track = swipe_track.clone();
+    let end_active = swipe_active.clone();
+    let touch_end = move |ev: web_sys::TouchEvent| {
+        let active = end_active.get();
+        end_track.set(false);
+        end_active.set(false);
+        if !active {
+            return;
+        }
+        let Some(element) = ev
+            .current_target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+        else {
+            return;
+        };
+        let dx = ev
+            .changed_touches()
+            .item(0)
+            .map(|touch| (touch.client_x() as f64 - end_x.get()).max(0.0))
+            .unwrap_or(0.0);
+        let style = element.style();
+        if dx > 96.0 {
+            let _ = style.set_property("transition", "transform .2s cubic-bezier(.3,.9,.3,1)");
+            let _ = style.set_property("transform", "translate3d(100%,0,0)");
+            let expected = ctx.open_chat.get_untracked();
+            spawn_local(async move {
+                gloo_timers::future::TimeoutFuture::new(190).await;
+                if ctx.open_chat.get_untracked() == expected {
+                    ctx.open_chat.set(None);
+                }
+            });
+        } else {
+            let _ = style.set_property("transition", "transform .24s cubic-bezier(.2,1.2,.3,1)");
+            let _ = style.set_property("transform", "translate3d(0,0,0)");
+        }
+    };
+
+    let cancel_track = swipe_track.clone();
+    let cancel_active = swipe_active.clone();
+    let touch_cancel = move |ev: web_sys::TouchEvent| {
+        cancel_track.set(false);
+        cancel_active.set(false);
+        if let Some(element) = ev
+            .current_target()
+            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
+        {
+            let style = element.style();
+            let _ = style.set_property("transition", "transform .2s ease");
+            let _ = style.set_property("transform", "translate3d(0,0,0)");
+        }
+    };
+
     view! {
         <section
             id="chat"
             class="open"
             attr:data-bg=move || ctx.state.with(|s| s.set.bg.to_string())
+            on:touchstart=touch_start
+            on:touchmove=touch_move
+            on:touchend=touch_end
+            on:touchcancel=touch_cancel
         >
             <div class="chh">
                 <button
@@ -1894,7 +2081,7 @@ fn ChatView(name: String) -> impl IntoView {
                     aria-label="Назад"
                     on:click=move |_| {
                         let _ = &back_chat;
-                        ctx.open_chat.set(None);
+                        close_chat(ctx);
                     }
                 >
                     {icon("back", 20, false)}
@@ -2051,7 +2238,13 @@ fn message_view(ctx: Ctx, me: &str, chat: &str, message: Msg) -> AnyView {
     } else {
         ""
     };
-    let bubble = if own { "m me" } else { "m" };
+    let fresh = take_fresh(message.id);
+    let bubble = match (own, fresh) {
+        (true, true) => "m me nw",
+        (true, false) => "m me",
+        (false, true) => "m nw",
+        (false, false) => "m",
+    };
     let row_class = if own { "mr me" } else { "mr" };
     let text = message.x.clone();
     let time = format!("{}{}", message.t, tick);

@@ -444,7 +444,7 @@ function acc_find(string $value): ?array {
   $value = trim($value);
   if ($value === '') return null;
   $digits = preg_replace('/\D+/', '', $value);
-  if ($digits !== '' && strlen($digits) >= 6 && strlen($digits) <= 15) {
+  if ($digits !== '' && strlen($digits) <= 15) {
     $a = acc_by_num($digits);
     if ($a) return $a;
   }

@@ -453,3 +453,101 @@
 .hidden {
     display: none !important;
 }
+
+/* ---------------------- Панель ввода и фокус ----------------------- */
+
+/* Квадратная рамка браузера вокруг поля ввода убирается:
+   подсветка рисуется по форме скруглённого контейнера. */
+#chat input:focus-visible,
+#chat textarea:focus-visible,
+input.fld:focus-visible,
+.srch input:focus-visible {
+    outline: 0;
+}
+
+.inw {
+    transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+.inw:focus-within {
+    border-color: color-mix(in srgb, var(--ac) 68%, transparent);
+    background: rgba(255, 255, 255, .09);
+    box-shadow:
+        0 0 0 3px color-mix(in srgb, var(--ac) 20%, transparent),
+        inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+.inw .kb {
+    border-radius: 50%;
+    transition: background .18s ease, transform .15s ease;
+}
+.inw .kb:active {
+    background: rgba(255, 255, 255, .12);
+    transform: scale(.9);
+}
+
+.ib2 {
+    transition: background .18s ease, transform .15s ease;
+}
+.ib2:active {
+    transform: scale(.92);
+}
+.ib2.go:active {
+    transform: scale(.9) rotate(-8deg);
+}
+
+input.fld {
+    transition: border-color .18s ease, box-shadow .18s ease, background .18s ease;
+}
+input.fld:focus-within,
+input.fld:focus {
+    border-color: color-mix(in srgb, var(--ac) 55%, transparent);
+    box-shadow:
+        0 0 0 3px color-mix(in srgb, var(--ac) 14%, transparent),
+        inset 0 1px 0 rgba(255, 255, 255, .12);
+}
+
+.srch {
+    transition: border-color .18s ease, box-shadow .18s ease;
+}
+.srch:focus-within {
+    border-color: color-mix(in srgb, var(--ac) 45%, transparent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac) 12%, transparent);
+}
+
+/* --------------------- Анимации чатов и сообщений ------------------ */
+
+#chat.closing {
+    animation: pgChatOut .22s cubic-bezier(.4, 0, .75, .35) forwards;
+    pointer-events: none;
+}
+@keyframes pgChatOut {
+    from { transform: translate3d(0, 0, 0); opacity: 1; }
+    to { transform: translate3d(100%, 0, 0); opacity: .72; }
+}
+
+#msgs .m {
+    transition: transform .16s ease, box-shadow .2s ease;
+}
+#msgs .m:active {
+    transform: scale(.985);
+}
+#msgs .m.me:active {
+    transform: scale(.985) translateX(-1px);
+}
+
+/* Лёгкое появление строк списка чатов при навигации. */
+.pg .ch {
+    transition: background .18s ease, transform .14s ease;
+}
+.pg .ch:active {
+    background: rgba(255, 255, 255, .07);
+    transform: scale(.992);
+}
+
+/* Бейдж непрочитанных слегка пружинит при изменении. */
+.nb b, .un {
+    animation: pgBadgePop .35s cubic-bezier(.2, 1.4, .4, 1);
+}
+@keyframes pgBadgePop {
+    from { transform: scale(.6); }
+    to { transform: scale(1); }
+}
