@@ -3462,10 +3462,8 @@ fn EditProfileModal() -> impl IntoView {
         busy.set(true);
 
         let Some(session) = session else {
-            apply_profile(ctx, &old, &old, &name_value, &bio_value, hue_v);
             busy.set(false);
-            ctx.modal.set(None);
-            show_toast(ctx, "Профиль обновлён");
+            error.set("Чтобы менять профиль, войдите заново по коду из бота.".into());
             return;
         };
 
