@@ -313,6 +313,9 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         if !pid.is_empty() {
             user.pid = pid.clone();
         }
+        if !num.is_empty() {
+            user.num = num.clone();
+        }
         if owner && !deleted && user.bio.is_empty() {
             user.bio = "Создатель Palagram. Пишу на Rust и делаю интерфейсы.".into();
         }
@@ -701,7 +704,7 @@ pub fn app_root() -> impl IntoView {
                     .find_map(|pair| pair.strip_prefix("p="))
                     .and_then(|value| value.parse::<u8>().ok())
             })
-            .filter(|value| *value <= 3)
+            .filter(|value| *value <= 4)
             .unwrap_or(1),
     );
     let open_chat = RwSignal::new(None::<String>);
@@ -729,6 +732,15 @@ pub fn app_root() -> impl IntoView {
         let Some(nick) = me.get() else {
             return;
         };
+        if let Some((_, number)) = storage::load_profile() {
+            state.update(|s| {
+                if let Some(user) = s.users.get_mut(&nick) {
+                    if user.num.is_empty() {
+                        user.num = number;
+                    }
+                }
+            });
+        }
         spawn_local(async move {
             if let Ok(value) = api_call("account", json!({ "nick": nick })).await {
                 if let Some(account) = value.get("account") {
@@ -776,6 +788,83 @@ pub fn app_root() -> impl IntoView {
                         me.set(None);
                     }
                 }
+            }
+        });
+
+        // Каталог аккаунтов из бота: чтобы в приложении были видны люди и номера.
+        spawn_local(async move {
+            if let Ok(value) = api_call("users", json!({})).await {
+                let Some(items) = value.get("users").and_then(Value::as_array) else {
+                    return;
+                };
+                state.update(|s| {
+                    for item in items {
+                        let nick = item
+                            .get("nick")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_lowercase();
+                        if nick.is_empty() {
+                            continue;
+                        }
+                        let name = item
+                            .get("name")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let num = item
+                            .get("num")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let pid = item
+                            .get("pid")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .to_string();
+                        let rank = item.get("rank").and_then(Value::as_u64).unwrap_or(0) as u8;
+                        let prem = item
+                            .get("premium")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let ver = item
+                            .get("verified")
+                            .and_then(Value::as_bool)
+                            .unwrap_or(false);
+                        let seen = item.get("seen").and_then(Value::as_f64).unwrap_or(0.0)
+                            * 1000.0;
+                        let user = s.users.entry(nick.clone()).or_insert_with(|| User {
+                            n: nick.clone(),
+                            dn: if name.is_empty() {
+                                nick.clone()
+                            } else {
+                                name.clone()
+                            },
+                            hue: hue(&nick),
+                            seen: now_ms(),
+                            ..Default::default()
+                        });
+                        if (user.dn.is_empty() || user.dn.eq_ignore_ascii_case(&user.n))
+                            && !name.is_empty()
+                        {
+                            user.dn = name.clone();
+                        }
+                        if !num.is_empty() {
+                            user.num = num.clone();
+                        }
+                        if !pid.is_empty() {
+                            user.pid = pid.clone();
+                        }
+                        user.rank = user.rank.max(rank);
+                        user.prem = user.prem || prem;
+                        user.ver = user.ver || ver;
+                        if seen > user.seen {
+                            user.seen = seen;
+                        }
+                    }
+                });
             }
         });
     });
@@ -1003,8 +1092,9 @@ fn Main() -> impl IntoView {
             >
                 <section class="pg" id="p0"><FeedPage/></section>
                 <section class="pg" id="p1"><ChatsPage/></section>
-                <section class="pg" id="p2"><ProfilePage/></section>
-                <section class="pg" id="p3"><SettingsPage/></section>
+                <section class="pg" id="p2"><PeoplePage/></section>
+                <section class="pg" id="p3"><ProfilePage/></section>
+                <section class="pg" id="p4"><SettingsPage/></section>
             </div>
             <NavBar/>
             {move || {
@@ -1027,14 +1117,15 @@ fn NavBar() -> impl IntoView {
     let tabs = [
         ("feed", "Лента", 0u8),
         ("chat", "Чаты", 1u8),
-        ("user", "Профиль", 2u8),
-        ("gear", "Настройки", 3u8),
+        ("users", "Люди", 2u8),
+        ("user", "Профиль", 3u8),
+        ("gear", "Настройки", 4u8),
     ];
     view! {
         <nav
             class="nav glass"
             id="nav"
-            style=move || format!("--i:{};--n:4", ctx.page.get())
+            style=move || format!("--i:{};--n:5", ctx.page.get())
         >
             <i class="ind"><b></b></i>
             {tabs
@@ -1659,6 +1750,7 @@ fn ChatsPage() -> impl IntoView {
             .to_lowercase()
             .trim_start_matches('@')
             .to_string();
+        let q_num: String = q.chars().filter(|c| c.is_ascii_digit()).collect();
         let mut list = peer_rows(ctx);
         if !q.is_empty() {
             list.retain(|row| {
@@ -1666,6 +1758,12 @@ fn ChatsPage() -> impl IntoView {
                     || ctx
                         .state
                         .with(|s| s.display(&row.name).to_lowercase().contains(&q))
+                    || (!q_num.is_empty()
+                        && ctx.state.with(|s| {
+                            s.users
+                                .get(&row.name)
+                                .is_some_and(|u| u.num.contains(&q_num))
+                        }))
             });
         }
         list
@@ -1684,6 +1782,7 @@ fn ChatsPage() -> impl IntoView {
         if q.is_empty() {
             return Vec::new();
         }
+        let q_num: String = q.chars().filter(|c| c.is_ascii_digit()).collect();
         let peers = ctx.state.with(|s| s.peers(&me));
         ctx.state.with(|s| {
             s.users
@@ -1691,7 +1790,9 @@ fn ChatsPage() -> impl IntoView {
                 .filter(|u| {
                     u.n != me
                         && !peers.contains(&u.n)
-                        && (u.n.to_lowercase().contains(&q) || u.dn.to_lowercase().contains(&q))
+                        && (u.n.to_lowercase().contains(&q)
+                            || u.dn.to_lowercase().contains(&q)
+                            || (!q_num.is_empty() && u.num.contains(&q_num)))
                 })
                 .map(|u| u.n.clone())
                 .collect::<Vec<_>>()
@@ -2343,6 +2444,103 @@ fn message_view(ctx: Ctx, me: &str, chat: &str, message: Msg) -> AnyView {
     .into_any()
 }
 
+/* ------------------------------- people ----------------------------- */
+
+#[component]
+fn PeoplePage() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let query = RwSignal::new(String::new());
+    view! {
+        <div class="in">
+            <div class="top">
+                <h1 class="tt">{icon("users", 20, false)}<span>"Люди"</span></h1>
+            </div>
+            <label class="srch">
+                {icon("search", 19, false)}
+                <input
+                    placeholder="Ник, имя или номер"
+                    autocomplete="off"
+                    prop:value=move || query.get()
+                    on:input=move |ev| query.set(event_target_value(&ev))
+                />
+            </label>
+            <div id="list">
+                {move || {
+                    let Some(me) = ctx.me.get() else {
+                        return view! { <p class="mut">"Войдите, чтобы увидеть людей."</p> }
+                            .into_any();
+                    };
+                    let q = query
+                        .get()
+                        .trim()
+                        .to_lowercase()
+                        .trim_start_matches('@')
+                        .to_string();
+                    let q_num: String = q.chars().filter(|c| c.is_ascii_digit()).collect();
+                    let mut names = ctx.state.with(|s| {
+                        s.users
+                            .values()
+                            .filter(|u| !u.bot && !u.sys && u.n != me && !u.del)
+                            .filter(|u| {
+                                q.is_empty()
+                                    || u.n.to_lowercase().contains(&q)
+                                    || u.dn.to_lowercase().contains(&q)
+                                    || (!q_num.is_empty() && u.num.contains(&q_num))
+                            })
+                            .map(|u| u.n.clone())
+                            .collect::<Vec<_>>()
+                    });
+                    names.sort();
+                    names.dedup();
+                    if names.is_empty() {
+                        return view! {
+                            <p class="mut">
+                                "Пока никого нет. Люди появляются здесь после регистрации в боте."
+                            </p>
+                        }
+                        .into_any();
+                    }
+                    names
+                        .into_iter()
+                        .map(|name| {
+                            let label = ctx.state.with(|s| s.display(&name));
+                            let number = ctx.state.with(|s| {
+                                s.users
+                                    .get(&name)
+                                    .map(|u| u.num.clone())
+                                    .unwrap_or_default()
+                            });
+                            let open = name.clone();
+                            view! {
+                                <div
+                                    class="ch"
+                                    on:click=move |_| {
+                                        ctx.modal.set(None);
+                                        open_chat(ctx, &open);
+                                    }
+                                >
+                                    <Ava name=name.clone() label=String::new() size=48/>
+                                    <div class="cm">
+                                        <b class="nmr">{label}</b>
+                                        <span class="lm">
+                                            {if number.is_empty() {
+                                                format!("@{}", name)
+                                            } else {
+                                                format!("@{} · {}", name, number)
+                                            }}
+                                        </span>
+                                    </div>
+                                </div>
+                            }
+                        })
+                        .collect_view()
+                        .into_any()
+                }}
+            </div>
+        </div>
+    }
+}
+
 /* ------------------------------ profile ----------------------------- */
 
 #[component]
@@ -2382,6 +2580,14 @@ fn ProfileBody(me: String) -> impl IntoView {
         user.pid.clone()
     };
     let id_copy = id.clone();
+    let number = if !user.num.is_empty() {
+        user.num.clone()
+    } else {
+        storage::load_profile()
+            .map(|(_, number)| number)
+            .unwrap_or_default()
+    };
+    let number_copy = number.clone();
     let bal_me = me.clone();
     let own = me.clone();
 
@@ -2435,7 +2641,7 @@ fn ProfileBody(me: String) -> impl IntoView {
                     >
                         {icon("copy", 22, false)}<span>"Ник"</span>
                     </button>
-                    <button class="pact" on:click=move |_| ctx.page.set(3)>
+                    <button class="pact" on:click=move |_| ctx.page.set(4)>
                         {icon("gear", 22, false)}<span>"Настройки"</span>
                     </button>
                 </div>
@@ -2466,6 +2672,26 @@ fn ProfileBody(me: String) -> impl IntoView {
                             {icon("copy", 15, false)}
                         </button>
                     </div>
+                    {if !number.is_empty() {
+                        view! {
+                            <div class="irow">
+                                <div><b>{number.clone()}</b><span class="mut2">"Номер"</span></div>
+                                <button
+                                    class="ib sm"
+                                    aria-label="Копировать"
+                                    on:click=move |_| {
+                                        copy_text(&number_copy);
+                                        show_toast(ctx, "Номер скопирован");
+                                    }
+                                >
+                                    {icon("copy", 15, false)}
+                                </button>
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        ().into_any()
+                    }}
                     <div class="irow">
                         <div>
                             <b>
@@ -2790,7 +3016,7 @@ fn SettingsBody(me: String) -> impl IntoView {
                 {icon("search", 19, false)}
                 <input placeholder="Поиск по настройкам" autocomplete="off"/>
             </label>
-            <button class="card prow" on:click=move |_| ctx.page.set(2)>
+            <button class="card prow" on:click=move |_| ctx.page.set(3)>
                 <Ava name=me.clone() size=56/>
                 <div>
                     <b><UserName name=me.clone() full=true/></b>
@@ -3242,11 +3468,11 @@ fn NewChatModal() -> impl IntoView {
                 class="rw"
                 on:click=move |_| {
                     ctx.modal.set(None);
-                    show_toast(ctx, "Введите ник в поиске чатов");
+                    ctx.page.set(2);
                 }
             >
                 <i class="ri" style="--c:#30d158">{icon("search", 18, false)}</i>
-                <span>"Найти пользователя"<small>"Поиск по нику или имени"</small></span>
+                <span>"Найти пользователя"<small>"Поиск по нику, имени или номеру"</small></span>
             </button>
         </div>
     }
@@ -3753,6 +3979,8 @@ fn ProfileModal(name: String) -> impl IntoView {
         user.pid.clone()
     };
     let id_copy = id.clone();
+    let number = user.num.clone();
+    let number_copy = number.clone();
     let created = date_label(user.ts);
     let followers = ctx
         .state
@@ -3878,7 +4106,7 @@ fn ProfileModal(name: String) -> impl IntoView {
                                     class="pact"
                                     on:click=move |_| {
                                         ctx.modal.set(None);
-                                        ctx.page.set(3);
+                                        ctx.page.set(4);
                                     }
                                 >
                                     {icon("gear", 22, false)}<span>"Настройки"</span>
@@ -3991,6 +4219,26 @@ fn ProfileModal(name: String) -> impl IntoView {
                             {icon("copy", 15, false)}
                         </button>
                     </div>
+                    {if !deleted && !number.is_empty() {
+                        view! {
+                            <div class="irow">
+                                <div><b>{number.clone()}</b><span class="mut2">"Номер"</span></div>
+                                <button
+                                    class="ib sm"
+                                    aria-label="Копировать"
+                                    on:click=move |_| {
+                                        copy_text(&number_copy);
+                                        show_toast(ctx, "Номер скопирован");
+                                    }
+                                >
+                                    {icon("copy", 15, false)}
+                                </button>
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        ().into_any()
+                    }}
                     {if !deleted && !user.bio.is_empty() {
                         view! {
                             <div class="irow">

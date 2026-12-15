@@ -1754,6 +1754,27 @@ if ($a === 'account') {
   ]);
 }
 
+if ($a === 'users') {
+  $list = [];
+  foreach (accounts() as $acc) {
+    if (!empty($acc['deleted']) || !empty($acc['blocked'])) continue;
+    $nick = (string)($acc['nick'] ?? '');
+    if ($nick === '') continue;
+    $list[] = [
+      'num' => (string)($acc['num'] ?? ''),
+      'nick' => $nick,
+      'name' => (string)($acc['name'] ?? ''),
+      'pid' => account_id($acc),
+      'rank' => (int)($acc['rank'] ?? 0),
+      'premium' => !empty($acc['premium']),
+      'verified' => !empty($acc['verified']),
+      'seen' => (int)($acc['seen'] ?? 0),
+    ];
+  }
+  usort($list, static fn(array $x, array $y): int => strcmp($x['nick'], $y['nick']));
+  out(['ok' => true, 'users' => array_slice($list, 0, 1000)]);
+}
+
 if ($a === 'req') {
   if (!configured()) fail('off');
   $value = (string)($in['num'] ?? ($in['nick'] ?? ($in['login'] ?? '')));

@@ -36,6 +36,8 @@ pub struct User {
     /// Постоянный публичный ID. Приходит с сервера бота, не зависит от ника.
     #[serde(skip)]
     pub pid: String,
+    /// Номер аккаунта из бота (логин). Виден в профиле.
+    pub num: String,
     pub bot: bool,
     pub sys: bool,
     pub owner: Option<String>,
@@ -70,6 +72,7 @@ impl Default for User {
             views: 0,
             bal: 0,
             pid: String::new(),
+            num: String::new(),
             bot: false,
             sys: false,
             owner: None,
@@ -517,6 +520,7 @@ pub fn robot_user() -> User {
         views: 0,
         bal: 0,
         pid: String::new(),
+        num: String::new(),
         bot: true,
         sys: true,
         owner: None,

@@ -29,6 +29,8 @@ struct AccountMirror {
     pid: String,
     #[serde(default)]
     nick: String,
+    #[serde(default)]
+    num: String,
     #[serde(default, alias = "deleted")]
     deleted: Option<bool>,
     #[serde(default)]
@@ -645,6 +647,9 @@ async fn sync_rtdb(
                 if !mirror.pid.is_empty() {
                     user.pid = mirror.pid.clone();
                 }
+                if !mirror.num.is_empty() {
+                    user.num = mirror.num.clone();
+                }
                 let owner = user.n.eq_ignore_ascii_case(crate::model::OWNER);
                 if mirror.deleted.unwrap_or(false) {
                     user.del = true;
@@ -676,6 +681,34 @@ async fn sync_rtdb(
                         user.prem = premium || owner;
                     }
                 }
+            }
+        }
+        // Аккаунты, созданные через бота, тоже должны появляться в приложении.
+        for (nick, mirror) in &mirrors {
+            if mirror.deleted.unwrap_or(false) || mirror.blocked == Some(true) {
+                continue;
+            }
+            if let std::collections::hash_map::Entry::Vacant(entry) = s.users.entry(nick.clone()) {
+                let display = mirror
+                    .name
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|name| !name.is_empty())
+                    .unwrap_or(nick.as_str())
+                    .to_string();
+                entry.insert(User {
+                    n: nick.clone(),
+                    dn: display,
+                    num: mirror.num.clone(),
+                    pid: mirror.pid.clone(),
+                    bal: mirror.bal,
+                    rank: mirror.rank.unwrap_or(0),
+                    prem: mirror.premium.unwrap_or(false),
+                    ver: mirror.verified.unwrap_or(false),
+                    hue: crate::model::hue(nick),
+                    seen: js_sys::Date::now(),
+                    ..Default::default()
+                });
             }
         }
         merge_posts(s, posts.into_values().collect());
