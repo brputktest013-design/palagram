@@ -44,7 +44,9 @@ jobs:
           done
 
       - name: Start next run
-        if: always()
+        # Только при штатном завершении: отменённый запуск не должен
+        # порождать новый, иначе отмена по concurrency зацикливается.
+        if: ${{ !cancelled() }}
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
