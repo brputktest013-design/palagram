@@ -2,9 +2,8 @@ name: Palagram Bot Loop
 
 # Telegram не может достучаться до вебхука на этом хостинге
 # (Connection timed out), поэтому бот работает через getUpdates.
-# Один запуск держит long-poll почти 6 часов и в конце запускает
-# следующий — так опрос идёт непрерывно. Раз в час добавляется
-# контрольный запуск на случай обрыва цепочки.
+# Один запуск держит long-poll ~5,5 часов, в конце запускает следующий.
+# Раз в час cron перезапускает цепочку — так опрос идёт сам, без телефона.
 on:
   schedule:
     - cron: "17 * * * *"
@@ -34,18 +33,29 @@ jobs:
           MINUTES: ${{ github.event.inputs.minutes || '345' }}
         run: |
           end=$((SECONDS + MINUTES * 60))
+          i=0
           while [ $SECONDS -lt $end ]; do
-            curl -fsS --max-time 70 "$API" >/dev/null 2>&1 || true
-            sleep 3
+            i=$((i + 1))
+            resp=$(curl -fsS --max-time 70 "$API" 2>/dev/null || echo '{"ok":false}')
+            if [ $((i % 30)) -eq 0 ]; then
+              echo "heartbeat $i $(date -u +%H:%M:%S) $resp"
+            fi
+            sleep 2
           done
 
       - name: Start next run
         if: always()
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
         run: |
-          curl -fsS --max-time 30 -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Accept: application/vnd.github+json" \
-            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/bot-loop.yml/dispatches" \
-            -d '{"ref":"main"}'
+          for attempt in 1 2 3; do
+            code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 30 -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/vnd.github+json" \
+              "https://api.github.com/repos/$REPO/actions/workflows/bot-loop.yml/dispatches" \
+              -d '{"ref":"main"}')
+            echo "dispatch attempt $attempt: HTTP $code"
+            [ "$code" = "204" ] && break
+            sleep 10
+          done
