@@ -1,22 +1,29 @@
 name: Palagram Bot Poll
 
+# Вебхук Telegram не достучался до хостинга (Connection timed out),
+# поэтому бот работает в режиме polling. Этот workflow держит опрос
+# почти непрерывно: каждые 5 минут запускается серия long-poll запросов.
 on:
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: "*/5 * * * *"
   workflow_dispatch:
 
+permissions: {}
+
 concurrency:
-  group: bot-poll
-  cancel-in-progress: false
+  group: palagram-bot-poll
+  cancel-in-progress: true
 
 jobs:
   poll:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     steps:
-      - name: Poll Telegram updates
+      - name: Long-poll Telegram updates
         run: |
           for i in 1 2 3 4 5; do
-            curl -fsS --max-time 70 "https://gramcord.online/palagram/tgbot.php?a=loop" || true
-            echo
+            echo "loop $i"
+            curl -fsS --max-time 70 \
+              "https://gramcord.online/palagram/api.php?a=loop" || true
+            sleep 2
           done
