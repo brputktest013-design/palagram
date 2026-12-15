@@ -3398,7 +3398,9 @@ fn GiftsModal() -> impl IntoView {
                                             <div class="gft-card on">
                                                 {gift_art(&gift.img, &gift.e, "gft-art")}
                                                 <b>{gift.n.clone()}</b>
-                                                <small>"получен"</small>
+                                                <small>
+                                                    {if gift.up > 0 { "улучшен" } else { "получен" }}
+                                                </small>
                                             </div>
                                         }
                                     })
