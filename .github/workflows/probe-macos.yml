@@ -1,0 +1,10 @@
+name: Probe macOS runner
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: macos-26-intel
+    steps:
+      - run: uname -a && xcodebuild -version
