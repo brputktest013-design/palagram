@@ -41,7 +41,11 @@ jobs:
 
   ipa:
     needs: web
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [macos-26, macos-26-intel, macos-15-intel]
+    runs-on: ${{ matrix.runner }}
     steps:
       - uses: actions/checkout@v4
 
@@ -91,25 +95,40 @@ jobs:
       - name: Upload IPA artifact
         uses: actions/upload-artifact@v4
         with:
-          name: palagram-ipa-unsigned
+          name: palagram-ipa-${{ matrix.runner }}
           path: |
             ios/Palagram-unsigned.ipa
             ios/Palagram-unsigned.ipa.sha256
           if-no-files-found: error
 
+  publish:
+    needs: ipa
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download built IPA
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: palagram-ipa-*
+          merge-multiple: true
+          path: ipa
+
+      - name: Verify IPA exists
+        run: |
+          set -euo pipefail
+          test -f ipa/Palagram-unsigned.ipa
+          test -f ipa/Palagram-unsigned.ipa.sha256
+
       - name: Publish latest unsigned IPA
         if: github.ref == 'refs/heads/main'
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ipa-latest
-          name: Palagram IPA (unsigned, iOS)
-          body: |
-            Свежая сборка Palagram для iPhone/iPad в фирменном стиле iOS.
-            IPA без подписи: перед установкой подпишите его своим Apple ID
-            (AltStore, Sideloadly, Scarlet и т.п.) или установите через TrollStore.
-            Версия: 1.0.0 (сборка ${{ github.run_number }}).
-          files: |
-            ios/Palagram-unsigned.ipa
-            ios/Palagram-unsigned.ipa.sha256
-          prerelease: true
-          make_latest: false
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          if ! gh release view ipa-latest >/dev/null 2>&1; then
+            gh release create ipa-latest --prerelease --title "Palagram IPA (unsigned, iOS)" --notes "Свежая сборка Palagram для iPhone/iPad в фирменном стиле iOS. IPA без подписи: подпишите его своим Apple ID (AltStore, Sideloadly, Scarlet и т.п.) или установите через TrollStore."
+          fi
+          gh release upload ipa-latest ipa/Palagram-unsigned.ipa ipa/Palagram-unsigned.ipa.sha256 --clobber
+          gh release edit ipa-latest --title "Palagram IPA (unsigned, iOS)" --notes "Свежая сборка Palagram для iPhone/iPad в фирменном стиле iOS. IPA без подписи: подпишите его своим Apple ID (AltStore, Sideloadly, Scarlet и т.п.) или установите через TrollStore. Версия: 1.0.0 (сборка ${{ github.run_number }})." --prerelease
