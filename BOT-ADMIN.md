@@ -65,10 +65,11 @@ https://ВАШ-ДОМЕН/tgbot.php?a=check
 
 На reg.ru Telegram не может достучаться до вебхука (`Connection timed out`),
 поэтому бот работает в режиме **polling**. Обновления забирает workflow
-`.github/workflows/bot-poll.yml`: каждые 5 минут он делает 5 вызовов
-`tgbot.php?a=loop` подряд, то есть бот слушает Telegram почти постоянно.
+`.github/workflows/bot-loop.yml`: один запуск держит long-poll ~5,5 часов,
+затем сам запускает следующий. Раз в час cron перезапускает цепочку
+на случай обрыва — телефон и панель хостинга не нужны.
 
-Ручной запуск: **Actions → Palagram Bot Poll → Run workflow**.
+Ручной запуск: **Actions → Palagram Bot Loop → Run workflow**.
 
 Если позже вебхук заработает, в админке нажмите **«Включить вебхук»** — workflow
 можно оставить, он сам пропустит работу в режиме hook.
