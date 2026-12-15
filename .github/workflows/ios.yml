@@ -9,8 +9,8 @@ permissions:
   contents: write
 
 jobs:
-  ipa:
-    runs-on: macos-15
+  web:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
@@ -32,11 +32,24 @@ jobs:
       - name: Build bundled web app
         run: trunk build --release --public-url ./
 
-      - name: Copy web assets into iOS bundle folder
-        run: |
-          rm -rf ios/www
-          mkdir -p ios/www
-          cp -R dist/. ios/www/
+      - name: Upload web bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: palagram-www
+          path: dist
+          if-no-files-found: error
+
+  ipa:
+    needs: web
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Download web bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: palagram-www
+          path: ios/www
 
       - name: Install XcodeGen
         run: brew install xcodegen
