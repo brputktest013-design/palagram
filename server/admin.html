@@ -197,7 +197,11 @@ textarea.fld{resize:vertical;min-height:92px}
       throw new Error('Сессия истекла');
     }
     if (!j) throw new Error('Сервер вернул некорректный ответ');
-    if (!j.ok && !opts.soft) throw new Error(errorText(j));
+    if (!j.ok && !opts.soft) {
+      const err = new Error(errorText(j));
+      err.data = j;
+      throw err;
+    }
     return j;
   }
 
@@ -222,6 +226,7 @@ textarea.fld{resize:vertical;min-height:92px}
       num_busy: 'Этот номер уже занят',
       no_numbers: 'Не удалось сгенерировать номер',
       exists: 'Такой лот уже есть',
+      account_exists: 'У этого Telegram ID уже есть аккаунт — открываю его карточку',
       lot_not_found: 'Лот не найден',
       lot_taken: 'Лот уже выдан',
       chat: 'Telegram ID: от 5 до 20 цифр',
@@ -805,13 +810,17 @@ textarea.fld{resize:vertical;min-height:92px}
             </div>
             <div class="card glass" style="margin-top:14px">
               <h2>Выдача по ID</h2>
-              <div class="sub">Найдите аккаунт по Palagram ID, Telegram ID, номеру или нику — откроется карточка с выдачей номера, юзернейма и баланса. Ниже можно создать нового юзера по Telegram ID.</div>
+              <div class="sub">Найдите аккаунт по Palagram ID, Telegram ID, номеру или нику — откроется карточка. Номер, юзернейм и баланс выдаются внутри карточки выбранному аккаунту.</div>
               <form class="search" id="idForm">
                 <input class="fld" id="idLookup" placeholder="Palagram ID или Telegram ID" inputmode="numeric">
                 <button class="btn sm">Найти</button>
               </form>
-              <div class="row" style="margin-top:8px">
-                <input class="fld" id="newUserId" placeholder="Telegram ID" inputmode="numeric" style="flex:1;padding:10px">
+            </div>
+            <div class="card glass" style="margin-top:14px">
+              <h2>Новый аккаунт</h2>
+              <div class="sub">Создаёт отдельный новый аккаунт для Telegram ID. Чтобы выдать номер или ник существующему аккаунту — откройте его карточку выше. Стартовый бонус новым аккаунтам — 150 г.</div>
+              <div class="row">
+                <input class="fld" id="newUserId" placeholder="Telegram ID (обязательно)" inputmode="numeric" style="flex:1;padding:10px">
                 <input class="fld" id="newUserName" placeholder="Имя" style="flex:1;padding:10px">
               </div>
               <div class="row" style="margin-top:8px">
@@ -819,8 +828,8 @@ textarea.fld{resize:vertical;min-height:92px}
                 <input class="fld" id="newUserNick" placeholder="Ник (пусто — сгенерировать)" style="flex:1;padding:10px">
               </div>
               <div class="row" style="margin-top:8px">
-                <input class="fld" id="newUserBal" type="number" min="0" step="1" value="0" placeholder="Баланс, грамм" style="flex:1;padding:10px">
-                <button class="btn sm" id="newUserCreate">Выдать юзера</button>
+                <input class="fld" id="newUserBal" type="number" min="0" step="1" value="150" placeholder="Баланс при создании, грамм" style="flex:1;padding:10px">
+                <button class="btn sm" id="newUserCreate">Создать новый аккаунт</button>
               </div>
             </div>
             <div class="card glass" style="margin-top:14px">
@@ -1094,20 +1103,35 @@ textarea.fld{resize:vertical;min-height:92px}
     const num = $('#newUserNum').value.trim();
     const nick = $('#newUserNick').value.trim();
     const bal = Math.max(0, Math.trunc(+$('#newUserBal').value || 0));
-    if (!chat && !num && !nick) return toast('Укажите Telegram ID, номер или ник');
-    if (chat && !/^\d{5,20}$/.test(chat)) return toast('Telegram ID: от 5 до 20 цифр');
+    if (!chat) return toast('Укажите Telegram ID — без него новый аккаунт не создать');
+    if (!/^\d{5,20}$/.test(chat)) return toast('Telegram ID: от 5 до 20 цифр');
+    if (!confirm(`Создать новый аккаунт для Telegram ID ${chat}?`)) return;
     try {
       const j = await api('admin_issue_user', { chat, name, num, nick, bal });
-      toast('Юзер выдан');
+      toast('Новый аккаунт создан: № ' + j.user.num + ' @' + j.user.nick);
       $('#newUserId').value = '';
       $('#newUserName').value = '';
       $('#newUserNum').value = '';
       $('#newUserNick').value = '';
-      $('#newUserBal').value = '0';
+      $('#newUserBal').value = '150';
       await loadUsers();
       await loadStats();
       if (j.user && j.user.num) openUser(j.user.num);
-    } catch (e) { toast(e.message); }
+    } catch (e) {
+      if (e.data && e.data.err === 'account_exists' && e.data.user && e.data.user.num) {
+        const existing = e.data.user;
+        toast('У этого Telegram ID уже есть аккаунт — открываю карточку');
+        $('#newUserId').value = '';
+        $('#newUserName').value = '';
+        $('#newUserNum').value = '';
+        $('#newUserNick').value = '';
+        $('#newUserBal').value = '150';
+        await loadUsers();
+        openUser(existing.num);
+        return;
+      }
+      toast(e.message);
+    }
   }
 
   async function loadLots() {
@@ -1236,18 +1260,19 @@ textarea.fld{resize:vertical;min-height:92px}
         <button class="btn ghost sm" data-reset>Сбросить код</button>
       </div>
       <div class="sub">${codeLine} · создан ${date(u.created)} · активность ${timeAgo(u.seen)}</div>
+      <div class="sub" style="margin:0 0 8px;color:var(--ac)">Все выдачи ниже применяются только к этому аккаунту${isDeleted ? '' : ' — @' + esc(u.nick) + ' · № ' + esc(u.num) + ' · ID ' + esc(u.pid || '—')}.</div>
       <label class="lb">Баланс — ${esc(currency)}</label>
       <div class="row">
         <input class="fld" id="uBal" type="number" min="0" step="1" value="${Number(u.bal || 0)}" style="flex:1">
         <button class="btn ghost sm" data-bal-add>Начислить</button>
         <button class="btn ghost sm" data-bal-set>Установить</button>
       </div>
-      <label class="lb">Выдать номер</label>
+      <label class="lb">Выдать номер этому аккаунту</label>
       <div class="row">
         <input class="fld" id="uNewNum" inputmode="numeric" placeholder="Пусто — сгенерировать" style="flex:1">
         <button class="btn sm" data-issue-num>Выдать номер</button>
       </div>
-      <label class="lb">Выдать юзернейм</label>
+      <label class="lb">Выдать юзернейм этому аккаунту</label>
       <div class="row">
         <input class="fld" id="uNewNick" maxlength="5" placeholder="Новый ник" style="flex:1">
         <button class="btn sm" data-issue-nick>Выдать ник</button>
@@ -1289,7 +1314,7 @@ textarea.fld{resize:vertical;min-height:92px}
       const amount = Math.trunc(+$('#uBal').value || 0);
       if (!amount) return toast('Введите сумму');
       try {
-        const j = await api('admin_balance', { id: u.pid || u.num, amount, mode: 'add' });
+        const j = await api('admin_balance', { pid: u.pid || '', id: u.pid || u.num, amount, mode: 'add' });
         toast('Баланс: ' + j.user.bal);
         close();
         openUser(u.num);
@@ -1299,7 +1324,7 @@ textarea.fld{resize:vertical;min-height:92px}
     overlay.querySelector('[data-bal-set]').onclick = async () => {
       const amount = Math.max(0, Math.trunc(+$('#uBal').value || 0));
       try {
-        const j = await api('admin_balance', { id: u.pid || u.num, amount, mode: 'set' });
+        const j = await api('admin_balance', { pid: u.pid || '', id: u.pid || u.num, amount, mode: 'set' });
         toast('Баланс: ' + j.user.bal);
         close();
         openUser(u.num);
@@ -1309,8 +1334,8 @@ textarea.fld{resize:vertical;min-height:92px}
     overlay.querySelector('[data-issue-num]').onclick = async () => {
       const number = $('#uNewNum').value.trim();
       try {
-        const j = await api('admin_issue_number', { id: u.pid || u.num, number });
-        toast('Номер выдан: ' + j.user.num);
+        const j = await api('admin_issue_number', { pid: u.pid || '', id: u.pid || u.num, number });
+        toast('Номер выдан этому аккаунту: № ' + j.user.num + ' · @' + j.user.nick);
         close();
         openUser(j.user.num);
         loadUsers();
@@ -1320,8 +1345,8 @@ textarea.fld{resize:vertical;min-height:92px}
       const nick = $('#uNewNick').value.trim();
       if (!nick) return toast('Введите ник');
       try {
-        const j = await api('admin_issue_nick', { id: u.pid || u.num, nick });
-        toast('Ник выдан: @' + j.user.nick);
+        const j = await api('admin_issue_nick', { pid: u.pid || '', id: u.pid || u.num, nick });
+        toast('Ник выдан этому аккаунту: @' + j.user.nick + ' · № ' + j.user.num);
         close();
         openUser(j.user.num);
         loadUsers();

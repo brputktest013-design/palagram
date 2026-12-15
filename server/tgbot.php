@@ -32,6 +32,7 @@ $CURRENCY    = (string)($CONFIG['currency'] ?? 'граммы');
 $DATABASE    = rtrim((string)($CONFIG['database_url'] ?? ''), '/');
 $CODE_TTL    = 600;                            // код живёт 10 минут
 $CODE_LEN    = 6;
+$START_BONUS = max(0, (int)($CONFIG['start_bonus'] ?? 150)); // стартовый бонус новым аккаунтам, граммы
 $ADMIN_TTL   = 8 * 3600;                       // сессия админки
 $API_URL     = 'https://api.telegram.org';
 $DIR         = __DIR__ . '/tgdata';
@@ -146,6 +147,11 @@ function num_country(string $num): ?array {
     }
   }
   return null;
+}
+
+function start_bonus(): int {
+  global $START_BONUS;
+  return max(0, (int)$START_BONUS);
 }
 
 function fmt_grams(int $value): string {
@@ -505,6 +511,15 @@ function acc_by_any(string $value): ?array {
   }
   return acc_by_nick(ltrim($value, '@'));
 }
+/** Цель админ-действия: постоянный Palagram ID приоритетнее номера/ника/чата. */
+function acc_by_admin_target(array $in): ?array {
+  $pid = trim((string)($in['pid'] ?? ''));
+  if ($pid !== '') {
+    $acc = acc_by_pid($pid);
+    if ($acc) return $acc;
+  }
+  return acc_by_any((string)($in['id'] ?? ($in['num'] ?? ($in['q'] ?? ''))));
+}
 /**
  * Привязывает существующий аккаунт к Telegram-чату.
  * Нужен для номеров, которые выдал админ: /start с payload или /link.
@@ -617,7 +632,7 @@ function create_account(string $chat, string $name, string $username, string $co
     'blocked' => false,
     'note' => '',
     'price' => 0,
-    'bal' => 0,
+    'bal' => start_bonus(),
     'fb' => bin2hex(random_bytes(24)),
     'fbe' => 'p' . $num . '.' . now() . '@palagram.app',
   ];
@@ -630,7 +645,7 @@ function create_account(string $chat, string $name, string $username, string $co
 }
 
 /** Создание аккаунта админом: можно задать номер, ник и цену. */
-function create_account_ex(string $chat, string $name, string $username, string $countryId = '', string $num = '', string $nick = '', int $price = 0, int $balance = 0): array {
+function create_account_ex(string $chat, string $name, string $username, string $countryId = '', string $num = '', string $nick = '', int $price = 0, ?int $balance = null): array {
   $h = lock();
   $all = accounts();
   $chat = trim($chat);
@@ -673,7 +688,7 @@ function create_account_ex(string $chat, string $name, string $username, string 
     'blocked' => false,
     'note' => '',
     'price' => max(0, $price),
-    'bal' => max(0, $balance),
+    'bal' => $balance === null ? start_bonus() : max(0, $balance),
     'fb' => bin2hex(random_bytes(24)),
     'fbe' => 'p' . $num . '.' . now() . '@palagram.app',
   ];
@@ -1322,7 +1337,8 @@ function handle_callback(array $cb): void {
         ]);
       }
       $prefix = "Добро пожаловать в Palagram!\n\nВаш номер: " . fmt_num((string)$acc['num'])
-        . "\nВаш ник: @{$acc['nick']}\n\n";
+        . "\nВаш ник: @{$acc['nick']}\n"
+        . (start_bonus() > 0 ? 'Стартовый бонус: ' . fmt_grams(start_bonus()) . "\n" : '') . "\n";
       send_welcome($chat, $acc, $prefix);
       answer_cb($id, 'Номер выдан');
       return;
@@ -2105,18 +2121,21 @@ if ($a === 'admin_lookup') {
 
 if ($a === 'admin_issue_user') {
   $chat = trim((string)($in['chat'] ?? ''));
-  if ($chat !== '' && !preg_match('/^-?\d{5,20}$/', $chat)) fail('chat');
+  if ($chat === '' || !preg_match('/^-?\d{5,20}$/', $chat)) fail('chat');
   $name = trim((string)($in['name'] ?? ''));
   $nick = trim((string)($in['nick'] ?? ''));
   $country = trim((string)($in['country'] ?? ''));
   $num = trim((string)($in['num'] ?? ''));
   $price = max(0, (int)($in['price'] ?? 0));
-  $balance = max(0, (int)($in['bal'] ?? ($in['balance'] ?? 0)));
+  $hasBalance = array_key_exists('bal', $in) || array_key_exists('balance', $in);
+  $balance = $hasBalance ? max(0, (int)($in['bal'] ?? ($in['balance'] ?? 0))) : null;
   $res = create_account_ex($chat, $name, '', $country, $num, $nick, $price, $balance);
   if (isset($res['err'])) {
     $extra = [];
     if (isset($res['account']) && is_array($res['account'])) $extra['user'] = admin_acc($res['account']);
-    fail((string)$res['err'], $extra);
+    $err = (string)$res['err'];
+    if ($err === 'exists') $err = 'account_exists';
+    fail($err, $extra);
   }
   $acc = $res['account'];
   $sent = false;
@@ -2128,7 +2147,7 @@ if ($a === 'admin_issue_user') {
 }
 
 if ($a === 'admin_issue_number') {
-  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  $acc = acc_by_admin_target($in);
   if (!$acc) fail('not_found');
   if (!empty($acc['deleted'])) fail('deleted');
   $old = (string)$acc['num'];
@@ -2180,7 +2199,7 @@ if ($a === 'admin_issue_number') {
 }
 
 if ($a === 'admin_issue_nick') {
-  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  $acc = acc_by_admin_target($in);
   if (!$acc) fail('not_found');
   if (!empty($acc['deleted'])) fail('deleted');
   $nick = ltrim(trim((string)($in['nick'] ?? ($in['value'] ?? ''))), '@');
@@ -2215,7 +2234,7 @@ if ($a === 'admin_issue_nick') {
 }
 
 if ($a === 'admin_balance') {
-  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  $acc = acc_by_admin_target($in);
   if (!$acc) fail('not_found');
   if (!empty($acc['deleted'])) fail('deleted');
   $num = (string)$acc['num'];
@@ -2318,7 +2337,7 @@ if ($a === 'admin_lot_delete') {
 }
 
 if ($a === 'admin_lot_grant') {
-  $acc = acc_by_any((string)($in['id'] ?? ($in['num'] ?? '')));
+  $acc = acc_by_admin_target($in);
   if (!$acc) fail('not_found');
   if (!empty($acc['deleted'])) fail('deleted');
   $kind = (string)($in['kind'] ?? 'num');
