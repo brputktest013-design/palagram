@@ -1,6 +1,8 @@
 name: Probe macOS runner
 
 on:
+  push:
+    branches: [ios-ci-split]
   workflow_dispatch:
 
 jobs:
