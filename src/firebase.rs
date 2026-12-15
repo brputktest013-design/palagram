@@ -32,6 +32,8 @@ struct AccountMirror {
     #[serde(default, alias = "deleted")]
     deleted: Option<bool>,
     #[serde(default)]
+    blocked: Option<bool>,
+    #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     vf: Option<Vec<String>>,
@@ -468,7 +470,7 @@ async fn sync_once(
         return Ok(());
     };
     if !config.database_url.trim().is_empty() {
-        return sync_rtdb(state, &name, config).await;
+        return sync_rtdb(state, &name, me, config).await;
     }
     let auth = ensure_auth(config).await?;
     let user_docs = list_docs(&auth, config, "users").await?;
@@ -542,7 +544,12 @@ async fn put_rtdb(
     Ok(())
 }
 
-async fn sync_rtdb(state: RwSignal<AppState>, me: &str, config: &Config) -> Result<(), String> {
+async fn sync_rtdb(
+    state: RwSignal<AppState>,
+    me: &str,
+    me_signal: RwSignal<Option<String>>,
+    config: &Config,
+) -> Result<(), String> {
     let base = config.database_url.trim_end_matches('/');
     let users: HashMap<String, User> = get_rtdb(&format!("{base}/palagram/users.json"))
         .await?
@@ -594,13 +601,37 @@ async fn sync_rtdb(state: RwSignal<AppState>, me: &str, config: &Config) -> Resu
         get_rtdb(&format!("{base}/palagram/accounts.json"))
             .await?
             .unwrap_or_default();
+    let me_pid = state.with_untracked(|s| {
+        s.users
+            .get(me)
+            .map(|user| user.pid.clone())
+            .unwrap_or_default()
+    });
+    let my_mirror = balances.values().find(|mirror| {
+        (!me_pid.is_empty() && mirror.pid == me_pid) || mirror.nick.eq_ignore_ascii_case(me)
+    });
+    // Ник могли изменить в боте или админке — забираем его из зеркала.
+    let renamed = my_mirror
+        .map(|mirror| mirror.nick.trim().to_lowercase())
+        .filter(|nick| {
+            !nick.is_empty()
+                && nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && !nick.eq_ignore_ascii_case(me)
+        });
+    let final_me = renamed.clone().unwrap_or_else(|| me.to_string());
+    let me_blocked = my_mirror
+        .map(|mirror| mirror.blocked == Some(true))
+        .unwrap_or(false);
 
     state.update(|s| {
+        if let Some(nick) = renamed.as_deref() {
+            s.rename_user(me, nick);
+        }
         s.gifts = gifts;
-        s.my_gifts = my_gifts;
+        s.my_gifts = gift_claims.get(&final_me).cloned().unwrap_or(my_gifts);
         s.gift_claims = gift_claims;
         s.verifications = verifications;
-        merge_users(s, me, users.into_values().collect());
+        merge_users(s, &final_me, users.into_values().collect());
         let mirrors: HashMap<String, AccountMirror> = balances
             .into_values()
             .filter_map(|mirror| {
@@ -659,6 +690,20 @@ async fn sync_rtdb(state: RwSignal<AppState>, me: &str, config: &Config) -> Resu
         merge_messages(s, flat);
     });
 
+    if renamed.is_some() {
+        crate::storage::save_me(Some(&final_me));
+        me_signal.set(Some(final_me.clone()));
+    }
+
+    if me_blocked {
+        // Блокировка из админки сразу завершает сессию в приложении.
+        crate::storage::save_me(None);
+        crate::storage::clear_profile();
+        me_signal.set(None);
+        return Ok(());
+    }
+
+    let me = final_me.as_str();
     let snapshot = state.get_untracked();
     let mut sent = load_sent();
     if let Some(user) = snapshot.users.get(me) {

@@ -26,6 +26,9 @@ pub struct User {
     pub bio: String,
     pub hue: u16,
     pub seen: f64,
+    /// Когда пользователь последний раз менял профиль (мс).
+    /// Нужно, чтобы админские правки не затирали выбор пользователя.
+    pub pu: f64,
     pub views: u64,
     /// Баланс в граммах. Живёт на сервере бота, в Firebase-профиль не пишется.
     #[serde(skip)]
@@ -63,6 +66,7 @@ impl Default for User {
             bio: String::new(),
             hue: 0,
             seen: 0.0,
+            pu: 0.0,
             views: 0,
             bal: 0,
             pid: String::new(),
@@ -327,6 +331,88 @@ impl AppState {
         self
     }
 
+    /// Меняет публичный ник, сохраняя чаты, группы и подписки.
+    pub fn rename_user(&mut self, old: &str, new: &str) -> bool {
+        if old == new || old.is_empty() || new.is_empty() {
+            return false;
+        }
+        let Some(mut user) = self.users.remove(old) else {
+            return false;
+        };
+        user.n = new.to_string();
+        self.users.insert(new.to_string(), user);
+
+        let keys: Vec<String> = self.msgs.keys().cloned().collect();
+        for key in keys {
+            if key.starts_with('#') {
+                continue;
+            }
+            let Some((a, b)) = key.split_once('|') else {
+                continue;
+            };
+            if a != old && b != old {
+                continue;
+            }
+            let next_a = if a == old { new } else { a };
+            let next_b = if b == old { new } else { b };
+            if let Some(list) = self.msgs.remove(&key) {
+                self.msgs
+                    .entry(dm_key(next_a, next_b))
+                    .or_default()
+                    .extend(list);
+            }
+        }
+        for list in self.msgs.values_mut() {
+            for msg in list.iter_mut() {
+                if msg.f == old {
+                    msg.f = new.to_string();
+                }
+                if msg.fw.as_deref() == Some(old) {
+                    msg.fw = Some(new.to_string());
+                }
+            }
+        }
+        for group in self.groups.values_mut() {
+            for member in group.m.iter_mut() {
+                if member == old {
+                    *member = new.to_string();
+                }
+            }
+            if group.own == old {
+                group.own = new.to_string();
+            }
+        }
+        for post in self.feed.iter_mut() {
+            if post.n == old {
+                post.n = new.to_string();
+            }
+            for list in [&mut post.lk, &mut post.rt, &mut post.bm] {
+                for value in list.iter_mut() {
+                    if value == old {
+                        *value = new.to_string();
+                    }
+                }
+            }
+        }
+        for user in self.users.values_mut() {
+            for list in [&mut user.fol, &mut user.blk, &mut user.mute, &mut user.pins] {
+                for value in list.iter_mut() {
+                    if value == old {
+                        *value = new.to_string();
+                    }
+                }
+            }
+            if user.owner.as_deref() == Some(old) {
+                user.owner = Some(new.to_string());
+            }
+        }
+        if let Some(list) = self.gift_claims.remove(old) {
+            self.gift_claims.insert(new.to_string(), list);
+        }
+        self.msgs.entry(dm_key(new, new)).or_default();
+        true
+    }
+
     pub fn display(&self, name: &str) -> String {
         if let Some(user) = self.users.get(name) {
             if user.del {
@@ -427,6 +513,7 @@ pub fn robot_user() -> User {
         bio: "Официальный бот для создания и управления ботами Palagram.".into(),
         hue: 200,
         seen: 0.0,
+        pu: 0.0,
         views: 0,
         bal: 0,
         pid: String::new(),

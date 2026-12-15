@@ -273,6 +273,7 @@ function fb_sync_account(array $acc): void {
     'name' => (string)($acc['name'] ?? ''),
     'bal' => (int)($acc['bal'] ?? 0),
     'deleted' => !empty($acc['deleted']),
+    'blocked' => !empty($acc['blocked']),
     'premium' => !empty($acc['premium']),
     'rank' => (int)($acc['rank'] ?? 0),
     'verified' => !empty($acc['verified']),
@@ -574,16 +575,17 @@ function new_num(string $countryId = ''): ?string {
   return null;
 }
 function valid_nick(string $nick): bool {
-  return (bool)preg_match('/^[A-Za-z0-9_]{3,20}$/', $nick);
+  return (bool)preg_match('/^[A-Za-z0-9_]{1,5}$/', $nick);
 }
 function new_nick(string $num): string {
-  $base = 'p' . substr($num, -6);
+  $base = 'p' . substr($num, -4);
   $nick = $base;
-  $i = 1;
+  $i = 0;
   while (acc_by_nick($nick) !== null) {
     $i++;
-    $nick = $base . $i;
-    if (!valid_nick($nick)) { $nick = 'p' . substr($num, -5) . $i; }
+    $suffix = (string)$i;
+    $nick = substr($base, 0, max(1, 5 - strlen($suffix))) . $suffix;
+    if ($i > 90) $nick = 'p' . random_int(1000, 9999);
   }
   return $nick;
 }
@@ -999,7 +1001,7 @@ function bot_buy_nick(string $chat, string $value): void {
   if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
   if (!empty($acc['deleted'])) { bot_send($chat, '🗑 Аккаунт удалён.'); return; }
   $value = ltrim(trim($value), '@');
-  if (!valid_nick($value)) { bot_send($chat, 'Ник: 3–20 символов, латиница, цифры и «_».'); return; }
+  if (!valid_nick($value)) { bot_send($chat, 'Ник: 1–5 символов, латиница, цифры и «_».'); return; }
   $l = lots();
   $key = strtolower($value);
   $lot = $l['nicks'][$key] ?? null;
@@ -1034,6 +1036,10 @@ function bot_buy_nick(string $chat, string $value): void {
   $l['nicks'][$key]['granted'] = now();
   save_lots($l);
   fb_sync_account($a);
+  if ($oldNick !== '' && strcasecmp($oldNick, $value) !== 0) {
+    fb_delete_user($oldNick);
+    fb_purge_chats($oldNick);
+  }
   ev('buy_nick', $num, '@' . $oldNick . ' → @' . $value . ' за ' . fmt_grams($price));
   bot_send($chat, "✅ Юзернейм куплен: @{$value}\nБаланс: " . fmt_grams((int)$a['bal']), mainKeyboard());
 }
@@ -1120,10 +1126,11 @@ function handle_message(array $m): void {
       $nick = ltrim($txt, '@');
       $acc = acc_by_chat($chat);
       if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
-      if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–20 символов, только латиница, цифры и «_».'); return; }
+      if (!valid_nick($nick)) { bot_send($chat, 'Ник: 1–5 символов, только латиница, цифры и «_».'); return; }
       $other = acc_by_nick($nick);
       if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
       if (nick_lot_guard($chat, $nick)) return;
+      $oldNick = (string)($acc['nick'] ?? '');
       $h = lock();
       $all = accounts();
       $all[(string)$acc['num']]['nick'] = $nick;
@@ -1131,6 +1138,10 @@ function handle_message(array $m): void {
       $updated = $all[(string)$acc['num']];
       unlock($h);
       fb_sync_account($updated);
+      if ($oldNick !== '' && strcasecmp($oldNick, $nick) !== 0) {
+        fb_delete_user($oldNick);
+        fb_purge_chats($oldNick);
+      }
       ev('nick', (string)$acc['num'], '@' . $nick);
       bot_send($chat, "✅ Ник изменён: @{$nick}", mainKeyboard());
       return;
@@ -1191,10 +1202,11 @@ function handle_message(array $m): void {
     $nick = ltrim(trim($mNick[1]), '@');
     $acc = acc_by_chat($chat);
     if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
-    if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–20 символов, только латиница, цифры и «_».'); return; }
+    if (!valid_nick($nick)) { bot_send($chat, 'Ник: 1–5 символов, только латиница, цифры и «_».'); return; }
     $other = acc_by_nick($nick);
     if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
     if (nick_lot_guard($chat, $nick)) return;
+    $oldNick = (string)($acc['nick'] ?? '');
     $h = lock();
     $all = accounts();
     $all[(string)$acc['num']]['nick'] = $nick;
@@ -1202,6 +1214,10 @@ function handle_message(array $m): void {
     $updated = $all[(string)$acc['num']];
     unlock($h);
     fb_sync_account($updated);
+    if ($oldNick !== '' && strcasecmp($oldNick, $nick) !== 0) {
+      fb_delete_user($oldNick);
+      fb_purge_chats($oldNick);
+    }
     ev('nick', (string)$acc['num'], '@' . $nick);
     bot_send($chat, "✅ Ник изменён: @{$nick}", mainKeyboard());
     return;
@@ -1210,7 +1226,7 @@ function handle_message(array $m): void {
     bot_buy_number($chat, $mBuyNum[1]);
     return;
   }
-  if (preg_match('/^\/buy_nick(?:@\w+)?\s+@?([A-Za-z0-9_]{3,20})/u', $txt, $mBuyNick)) {
+  if (preg_match('/^\/buy_nick(?:@\w+)?\s+@?([A-Za-z0-9_]{1,5})/u', $txt, $mBuyNick)) {
     bot_buy_nick($chat, $mBuyNick[1]);
     return;
   }
@@ -1480,6 +1496,73 @@ function admin_current_name(): string {
   $j = admin_claims();
   return is_array($j) ? (string)($j['n'] ?? '') : '';
 }
+
+/** Сессия профиля: позволяет менять ник и имя без повторного кода. */
+function profile_token(string $num): string {
+  $p = b64url((string)json_encode([
+    'n' => $num,
+    'exp' => now() + 60 * 60 * 24 * 30,
+  ]));
+  $s = b64url(hash_hmac('sha256', 'profile|' . $p, secret(), true));
+  return $p . '.' . $s;
+}
+function profile_account(?string $token): ?array {
+  $parts = explode('.', (string)$token);
+  if (count($parts) !== 2) return null;
+  [$p, $s] = $parts;
+  $want = b64url(hash_hmac('sha256', 'profile|' . $p, secret(), true));
+  if (!hash_equals($want, $s)) return null;
+  $j = json_decode((string)base64_decode(strtr($p, '-_', '+/')), true);
+  if (!is_array($j) || (int)($j['exp'] ?? 0) <= now()) return null;
+  return acc_by_num((string)($j['n'] ?? ''));
+}
+/** Удаляет старое зеркало пользователя из Firebase после смены ника. */
+function fb_delete_user(string $nick): void {
+  global $DATABASE;
+  if ($DATABASE === '' || $nick === '') return;
+  fb_delete_url($DATABASE . '/palagram/users/' . rawurlencode($nick) . '.json');
+}
+/** Удаляет переписки старого ника, чтобы они не вернулись после синхронизации. */
+function fb_purge_chats(string $nick): void {
+  global $DATABASE;
+  if ($DATABASE === '' || $nick === '' || !function_exists('curl_init')) return;
+  $url = $DATABASE . '/palagram/messages.json?shallow=true';
+  $h = curl_init($url);
+  curl_setopt_array($h, [
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_TIMEOUT => 5,
+    CURLOPT_CONNECTTIMEOUT => 3,
+  ]);
+  $raw = (string)@curl_exec($h);
+  @curl_close($h);
+  $list = json_decode($raw, true);
+  if (!is_array($list)) return;
+  foreach (array_keys($list) as $chatId) {
+    $chat = @hex2bin((string)$chatId);
+    if (!is_string($chat) || $chat === '') continue;
+    $parts = explode('|', $chat);
+    if (!in_array($nick, $parts, true)) continue;
+    fb_delete_url($DATABASE . '/palagram/messages/' . rawurlencode((string)$chatId) . '.json');
+  }
+}
+function fb_delete_url(string $url): void {
+  if (function_exists('curl_init')) {
+    $h = curl_init($url);
+    curl_setopt_array($h, [
+      CURLOPT_CUSTOMREQUEST => 'DELETE',
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => 4,
+      CURLOPT_CONNECTTIMEOUT => 2,
+    ]);
+    @curl_exec($h);
+    @curl_close($h);
+    return;
+  }
+  @file_get_contents($url, false, stream_context_create(['http' => [
+    'method' => 'DELETE',
+    'timeout' => 4,
+  ]]));
+}
 function require_admin(): void {
   if (!admin_ok()) out(['ok' => false, 'err' => 'auth'], 401);
 }
@@ -1608,7 +1691,13 @@ if ($a === 'setup' || $a === 'admin_setup') {
 if ($a === 'poll') {
   if (!configured()) fail('token', [], 400);
   if (hookMode()) out(['ok' => true, 'mode' => 'hook', 'skipped' => true]);
+  $lh = @fopen($GLOBALS['DIR'] . '/poll.lock', 'c');
+  if ($lh && !flock($lh, LOCK_EX | LOCK_NB)) {
+    fclose($lh);
+    out(['ok' => true, 'busy' => true, 'processed' => 0]);
+  }
   $r = poll_once(0);
+  if ($lh) { flock($lh, LOCK_UN); fclose($lh); }
   out(['ok' => (bool)$r[0], 'processed' => $r[1], 'code' => $r[2]]);
 }
 
@@ -1707,7 +1796,45 @@ if ($a === 'verify') {
   $acc = acc_by_num($num) ?: $acc;
   $fb = ensure_fb($num);
   fb_sync_account($acc);
-  out(['ok' => true, 'account' => public_acc($acc), 'fb' => $fb, 'bot' => botName()]);
+  out(['ok' => true, 'account' => public_acc($acc), 'fb' => $fb, 'bot' => botName(), 'session' => profile_token($num)]);
+}
+
+if ($a === 'profile') {
+  $acc = profile_account((string)($in['session'] ?? ''));
+  if (!$acc) fail('auth');
+  if (!empty($acc['blocked'])) fail('blocked');
+  if (!empty($acc['deleted'])) fail('deleted');
+  $num = (string)$acc['num'];
+  $oldNick = (string)($acc['nick'] ?? '');
+  $h = lock();
+  $all = accounts();
+  $updated = $all[$num] ?? $acc;
+  if (isset($in['nick'])) {
+    $nick = ltrim(trim((string)$in['nick']), '@');
+    if (!valid_nick($nick)) { unlock($h); fail('nick'); }
+    foreach ($all as $key => $other) {
+      if ((string)$key !== $num && strcasecmp((string)($other['nick'] ?? ''), $nick) === 0) {
+        unlock($h);
+        fail('nick_busy');
+      }
+    }
+    $updated['nick'] = $nick;
+  }
+  if (isset($in['name'])) {
+    $name = trim((string)$in['name']);
+    if (mb_strlen($name) < 1 || mb_strlen($name) > 40) { unlock($h); fail('name'); }
+    $updated['name'] = $name;
+  }
+  $all[$num] = $updated;
+  save_accounts($all);
+  unlock($h);
+  if ($oldNick !== '' && strcasecmp($oldNick, (string)$updated['nick']) !== 0) {
+    fb_delete_user($oldNick);
+    fb_purge_chats($oldNick);
+  }
+  fb_sync_account($updated);
+  ev('profile', $num, 'обновлён профиль @' . $updated['nick']);
+  out(['ok' => true, 'account' => public_acc($updated)]);
 }
 
 /* ---------------------------- админка ---------------------------- */
@@ -2052,11 +2179,16 @@ if ($a === 'admin_issue_nick') {
       fail('nick_busy');
     }
   }
+  $oldNick = (string)($all[$old]['nick'] ?? '');
   $all[$old]['nick'] = $nick;
   save_accounts($all);
   unlock($h);
   $acc = $all[$old];
   fb_sync_account($acc);
+  if ($oldNick !== '' && strcasecmp($oldNick, $nick) !== 0) {
+    fb_delete_user($oldNick);
+    fb_purge_chats($oldNick);
+  }
   ev('nick', $old, 'выдан ник @' . $nick . ' · ID ' . account_id($acc));
   out(['ok' => true, 'user' => admin_acc($acc), 'currency' => $CURRENCY]);
 }
@@ -2192,6 +2324,7 @@ if ($a === 'admin_lot_grant') {
         fail('nick_busy');
       }
     }
+    $oldNick = (string)($all[$num]['nick'] ?? '');
     $all[$num]['nick'] = $value;
   } else {
     if ($num !== $value && isset($all[$value])) { unlock($h); fail('num_busy'); }
@@ -2225,6 +2358,10 @@ if ($a === 'admin_lot_grant') {
   }
   save_lots($l);
   fb_sync_account($updated);
+  if ($kind === 'nick' && !empty($oldNick) && strcasecmp((string)$oldNick, (string)$updated['nick']) !== 0) {
+    fb_delete_user((string)$oldNick);
+    fb_purge_chats((string)$oldNick);
+  }
   ev('lot_grant', $num, ($kind === 'nick' ? '@' . $value : fmt_num($value)) . ' → @' . $updated['nick']);
   out(['ok' => true, 'user' => admin_acc($updated), 'lots' => lots_public(), 'currency' => $CURRENCY]);
 }
@@ -2298,6 +2435,7 @@ if ($a === 'admin_update') {
   $all = accounts();
   if (!isset($all[$num])) { unlock($h); fail('not_found'); }
   $acc = $all[$num];
+  $oldNick = (string)($acc['nick'] ?? '');
   if (isset($in['nick'])) {
     $nick = ltrim(trim((string)$in['nick']), '@');
     if (!valid_nick($nick)) { unlock($h); fail('nick'); }
@@ -2350,6 +2488,11 @@ if ($a === 'admin_update') {
   unlock($h);
   ev('admin_update', $num, 'изменён аккаунт @' . $updated['nick']);
   fb_sync_account($updated);
+  $newNick = (string)($updated['nick'] ?? '');
+  if ($oldNick !== '' && $newNick !== '' && strcasecmp($oldNick, $newNick) !== 0) {
+    fb_delete_user($oldNick);
+    fb_purge_chats($oldNick);
+  }
   out(['ok' => true, 'user' => admin_acc($updated), 'currency' => $CURRENCY]);
 }
 

@@ -223,14 +223,15 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
-    let nick = if (3..=20).contains(&raw_nick.chars().count())
+    let nick = if !raw_nick.is_empty()
         && raw_nick
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || c == '_')
     {
         raw_nick
     } else {
-        format!("p{}", num.chars().take(8).collect::<String>())
+        let tail = &num[num.len().saturating_sub(4)..];
+        format!("p{tail}")
     };
     let display = account
         .get("name")
@@ -324,6 +325,11 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
             crate::firebase::set_login(email, password);
         }
     }
+    if let Some(session) = value.get("session").and_then(Value::as_str) {
+        if !session.is_empty() {
+            storage::save_profile(session, &num);
+        }
+    }
     storage::save_me(Some(&nick));
     ctx.me.set(Some(nick));
     ctx.page.set(1);
@@ -348,6 +354,50 @@ fn show_toast(ctx: Ctx, message: impl Into<String>) {
         gloo_timers::future::TimeoutFuture::new(2200).await;
         if toast.get_untracked().as_deref() == Some(message.as_str()) {
             toast.set(None);
+        }
+    });
+}
+
+fn profile_error_text(value: &Value) -> String {
+    match value.get("err").and_then(Value::as_str).unwrap_or("") {
+        "nick" => "Ник: 1–5 символов, латиница, цифры и _.".into(),
+        "nick_busy" => "Этот ник уже занят.".into(),
+        "name" => "Имя: от 1 до 40 символов.".into(),
+        "auth" => "Сессия истекла. Выйдите и войдите заново.".into(),
+        "blocked" => "Аккаунт заблокирован.".into(),
+        "deleted" => "Аккаунт удалён.".into(),
+        _ => "Не удалось сохранить профиль.".into(),
+    }
+}
+
+/// Применяет изменения профиля локально, перенося чаты при смене ника.
+fn apply_profile(
+    ctx: Ctx,
+    old_nick: &str,
+    final_nick: &str,
+    name: &str,
+    bio: &str,
+    hue_value: u16,
+) {
+    let target = if final_nick.is_empty() {
+        old_nick
+    } else {
+        final_nick
+    };
+    if old_nick != target {
+        ctx.state.update(|s| {
+            s.rename_user(old_nick, target);
+        });
+        storage::save_me(Some(target));
+        ctx.me.set(Some(target.to_string()));
+    }
+    ctx.state.update(|s| {
+        if let Some(user) = s.users.get_mut(target) {
+            user.dn = name.to_string();
+            user.bio = bio.to_string();
+            user.hue = hue_value;
+            user.seen = now_ms();
+            user.pu = now_ms();
         }
     });
 }
@@ -2987,6 +3037,7 @@ fn SettingsBody(me: String) -> impl IntoView {
                     on:click=move |_| {
                         let _ = &me_logout;
                         crate::firebase::clear_login();
+                        storage::clear_profile();
                         storage::save_me(None);
                         ctx.me.set(None);
                         ctx.page.set(1);
@@ -3369,26 +3420,85 @@ fn EditProfileModal() -> impl IntoView {
         .with(|s| s.users.get(&me).cloned())
         .unwrap_or_default();
     let name = RwSignal::new(user.dn.clone());
+    let nick = RwSignal::new(me.clone());
     let bio = RwSignal::new(user.bio.clone());
     let hue_value = RwSignal::new(user.hue);
-    let me_for_save = me.clone();
+    let error = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let start_nick = me.clone();
 
     let save = move || {
-        let name_value = name.get().trim().to_string();
-        if name_value.is_empty() {
-            show_toast(ctx, "Имя не может быть пустым");
+        if busy.get_untracked() {
             return;
         }
-        ctx.state.update(|s| {
-            if let Some(user) = s.users.get_mut(&me_for_save) {
-                user.dn = name_value.clone();
-                user.bio = bio.get().trim().to_string();
-                user.hue = hue_value.get();
-                user.seen = now_ms();
+        let name_value = name.get().trim().to_string();
+        if name_value.is_empty() {
+            error.set("Имя не может быть пустым.".into());
+            return;
+        }
+        if name_value.chars().count() > 40 {
+            error.set("Имя: до 40 символов.".into());
+            return;
+        }
+        let nick_value = nick
+            .get()
+            .trim()
+            .trim_start_matches('@')
+            .to_lowercase();
+        let nick_ok = (1..=5).contains(&nick_value.chars().count())
+            && nick_value
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '_');
+        if !nick_ok {
+            error.set("Ник: 1–5 символов, латиница, цифры и _.".into());
+            return;
+        }
+        let bio_value = bio.get().trim().to_string();
+        let hue_v = hue_value.get();
+        let old = start_nick.clone();
+        let same_nick = nick_value.eq_ignore_ascii_case(&old);
+        let session = storage::load_profile().map(|(session, _)| session);
+        error.set(String::new());
+        busy.set(true);
+
+        let Some(session) = session else {
+            apply_profile(ctx, &old, &old, &name_value, &bio_value, hue_v);
+            busy.set(false);
+            ctx.modal.set(None);
+            show_toast(ctx, "Профиль обновлён");
+            return;
+        };
+
+        spawn_local(async move {
+            let mut body = json!({
+                "session": session,
+                "name": name_value.clone(),
+            });
+            if !same_nick {
+                body["nick"] = json!(nick_value.clone());
+            }
+            match api_call("profile", body).await {
+                Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                    let final_nick = value
+                        .pointer("/account/nick")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&nick_value)
+                        .to_string();
+                    apply_profile(ctx, &old, &final_nick, &name_value, &bio_value, hue_v);
+                    busy.set(false);
+                    ctx.modal.set(None);
+                    show_toast(ctx, "Профиль обновлён");
+                }
+                Ok(value) => {
+                    error.set(profile_error_text(&value));
+                    busy.set(false);
+                }
+                Err(message) => {
+                    error.set(message);
+                    busy.set(false);
+                }
             }
         });
-        ctx.modal.set(None);
-        show_toast(ctx, "Профиль обновлён");
     };
 
     view! {
@@ -3398,10 +3508,21 @@ fn EditProfileModal() -> impl IntoView {
             <input
                 class="fld"
                 style="width:100%"
-                maxlength="24"
-                placeholder=me.clone()
+                maxlength="40"
+                placeholder="Как вас зовут"
                 prop:value=move || name.get()
                 on:input=move |ev| name.set(event_target_value(&ev))
+            />
+            <label class="lb">"Ник (1–5 символов)"</label>
+            <input
+                class="fld"
+                style="width:100%"
+                maxlength="5"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="ник"
+                prop:value=move || nick.get()
+                on:input=move |ev| nick.set(event_target_value(&ev))
             />
             <label class="lb">"О себе"</label>
             <input
@@ -3427,7 +3548,12 @@ fn EditProfileModal() -> impl IntoView {
                     })
                     .collect_view()}
             </div>
-            <button class="btn wide" on:click=move |_| save()>"Сохранить"</button>
+            <Show when=move || !error.get().is_empty()>
+                <p class="hint err">{move || error.get()}</p>
+            </Show>
+            <button class="btn wide" disabled=move || busy.get() on:click=move |_| save()>
+                {move || if busy.get() { "Сохраняем…" } else { "Сохранить" }}
+            </button>
         </div>
     }
 }
@@ -4095,6 +4221,7 @@ fn ConfirmDeleteAccountModal() -> impl IntoView {
                                 });
                             });
                             crate::firebase::clear_login();
+                            storage::clear_profile();
                             storage::save_me(None);
                             ctx.me.set(None);
                             ctx.page.set(1);
