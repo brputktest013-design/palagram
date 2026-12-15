@@ -3005,6 +3005,7 @@ fn SettingsBody(me: String) -> impl IntoView {
     let accent = ctx.state.with(|s| s.set.ac.clone());
     let ac = accent.clone();
     let me_handle = me.clone();
+    let me_number = user.num.clone();
     let me_logout = me.clone();
 
     view! {
@@ -3021,6 +3022,11 @@ fn SettingsBody(me: String) -> impl IntoView {
                 <div>
                     <b><UserName name=me.clone() full=true/></b>
                     <div class="mut2">"@"{me_handle.clone()}</div>
+                    {if !me_number.is_empty() {
+                        view! { <div class="mut2">"Номер: "{me_number.clone()}</div> }.into_any()
+                    } else {
+                        ().into_any()
+                    }}
                 </div>
             </button>
 
