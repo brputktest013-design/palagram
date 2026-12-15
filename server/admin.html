@@ -375,7 +375,7 @@ textarea.fld{resize:vertical;min-height:92px}
         return `
         <div class="gift">
           <span class="em">${img}</span>
-          <span class="gi"><b>${esc(g.n || g.id)}</b><small>${g.cat === 'tg' ? 'Telegram · ' : ''}${g.live ? 'выложен' : 'черновик'} · ${g.p || 0} ${esc(currency)} · ${esc(g.id)}</small></span>
+          <span class="gi"><b>${esc(g.n || g.id)}</b><small>${g.cat === 'tg' ? `Telegram · тираж ${Number(g.q || 0)} · осталось ${Number(g.left || 0)} · ` : ''}${g.live ? 'выложен' : 'черновик'} · ${g.p || 0} ${esc(currency)} · ${esc(g.id)}</small></span>
           <span class="ga">
             <button class="btn ghost sm" data-toggle="${esc(g.id)}">${g.live ? 'Скрыть' : 'Выложить'}</button>
             <button class="btn dg sm" data-del="${esc(g.id)}">✕</button>
@@ -747,6 +747,14 @@ textarea.fld{resize:vertical;min-height:92px}
     const gift = giftState.gifts[id];
     if (!gift) return toast('Выберите подарок');
     try {
+      const isTg = gift.cat === 'tg' && !!gift.tg;
+      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`;
+      if (isTg) {
+        if (!gift.live) return toast('Сначала выложите подарок в каталог');
+        if (tgLeft(gift) <= 0) return toast('Тираж закончился');
+        const existing = await fbGet(claimPath).catch(() => null);
+        if (existing) return toast(`У @${nick} уже есть этот подарок`);
+      }
       const claim = {
         id,
         e: gift.e || '🎁',
@@ -754,14 +762,17 @@ textarea.fld{resize:vertical;min-height:92px}
         img: gift.img || '',
         ts: Date.now(),
       };
-      if (gift.cat === 'tg' && gift.tg) {
+      if (isTg) {
         claim.tg = gift.tg;
         claim.m = '';
         claim.tgs = gift.base || ('tgs/by_name/' + gift.tg + '.tgs');
         claim.up = 0;
+        claim.un = 0;
       }
-      await fbPut(`gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`, claim);
+      await fbPut(claimPath, claim);
+      if (isTg) await fbPatch('gifts/' + id, { left: Math.max(0, tgLeft(gift) - 1) });
       toast('Подарок выдан: @' + nick);
+      await loadGifts();
     } catch (e) { toast(e.message); }
   }
 
@@ -772,8 +783,17 @@ textarea.fld{resize:vertical;min-height:92px}
     if (!id) return toast('Выберите подарок');
     if (!confirm(`Изъять «${giftState.gifts[id]?.n || id}» у @${nick}?`)) return;
     try {
-      await fbDelete(`gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`);
+      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`;
+      if (giftState.gifts[id]?.cat === 'tg') {
+        const existing = await fbGet(claimPath).catch(() => null);
+        if (!existing) return toast(`У @${nick} нет этого подарка`);
+        await fbDelete(claimPath);
+        await tgRestoreTirage(id);
+      } else {
+        await fbDelete(claimPath);
+      }
       toast('Подарок изъят');
+      await loadGifts();
     } catch (e) { toast(e.message); }
   }
 
@@ -786,7 +806,20 @@ textarea.fld{resize:vertical;min-height:92px}
     return String(variant || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, c => c.toUpperCase());
   }
 
-  function tgCatalogRecord(g, live, price) {
+  function tgTirage(rec) {
+    return Math.max(0, Math.trunc(Number(rec && rec.q) || 0));
+  }
+
+  function tgLeft(rec) {
+    if (!rec) return 0;
+    const left = Number(rec.left);
+    if (Number.isFinite(left)) return Math.max(0, Math.trunc(left));
+    return tgTirage(rec);
+  }
+
+  function tgCatalogRecord(g, live, price, tirage, left) {
+    const q = Math.max(0, Math.trunc(Number(tirage) || 0));
+    const rem = Math.max(0, Math.trunc(Number(left ?? q) || 0));
     return {
       id: tgGiftId(g),
       e: g.e || '🎁',
@@ -800,14 +833,54 @@ textarea.fld{resize:vertical;min-height:92px}
       base: tgBasePath(g),
       up: 'models/' + g.id + '/',
       uc: (g.u || []).length,
+      q,
+      left: rem,
     };
   }
 
   function tgCatalogState(g) {
     const rec = giftState.gifts[tgGiftId(g)];
     if (!rec) return { rec: null, label: 'не в каталоге', cls: 'off' };
-    if (rec.live) return { rec, label: 'выложен', cls: 'on' };
+    if (rec.live) return { rec, label: `выложен · ${tgLeft(rec)}/${tgTirage(rec)}`, cls: 'on' };
     return { rec, label: 'черновик', cls: 'draft' };
+  }
+
+  async function tgClaimStats(g) {
+    const claims = (await fbGet('gift_claims')) || {};
+    let owners = 0, upgraded = 0;
+    const list = [];
+    for (const [nick, gifts] of Object.entries(claims)) {
+      if (!gifts || typeof gifts !== 'object') continue;
+      for (const [id, claim] of Object.entries(gifts)) {
+        if (!claim || typeof claim !== 'object') continue;
+        if (claim.tg !== g.id && id !== tgGiftId(g)) continue;
+        owners++;
+        const up = Number(claim.up || 0);
+        if (up > 0) upgraded++;
+        list.push({ nick, up, un: Number(claim.un || 0), m: claim.m || '' });
+      }
+    }
+    list.sort((a, b) => (b.un || 0) - (a.un || 0) || a.nick.localeCompare(b.nick));
+    return { owners, upgraded, list };
+  }
+
+  function tgNextUpgrade(g, upgradedCount) {
+    const variants = g.u || [];
+    if (!variants.length) return null;
+    const ordinal = upgradedCount + 1;
+    const variant = variants[(ordinal - 1) % variants.length];
+    return { ordinal, variant, cycle: ordinal > variants.length };
+  }
+
+  async function tgRestoreTirage(gid) {
+    try {
+      const cur = await fbGet('gifts/' + gid);
+      if (!cur || cur.cat !== 'tg') return;
+      const q = tgTirage(cur);
+      const left = Math.min(q, tgLeft(cur) + 1);
+      await fbPatch('gifts/' + gid, { left });
+      if (giftState.gifts[gid]) giftState.gifts[gid].left = left;
+    } catch (e) {}
   }
 
   function renderTelegramGrid() {
@@ -822,7 +895,7 @@ textarea.fld{resize:vertical;min-height:92px}
     });
     const totalModels = TG_GIFTS.reduce((n, g) => n + (g.u ? g.u.length : 0), 0);
     const info = $('#tgGiftInfo');
-    if (info) info.textContent = `Показано ${list.length} из ${TG_GIFTS.length} подарков · ${totalModels} улучшенных моделей · до улучшения: tgs/by_name, после улучшения: models/<название>/`;
+    if (info) info.textContent = `Показано ${list.length} из ${TG_GIFTS.length} подарков · ${totalModels} улучшенных моделей · выкладывает и улучшает только админ · до улучшения: tgs/by_name, после улучшения: models/<название>/`;
     if (!list.length) {
       grid.innerHTML = '<div class="empty">Ничего не найдено</div>';
       return;
@@ -850,27 +923,6 @@ textarea.fld{resize:vertical;min-height:92px}
       el.textContent = s.label;
       el.className = 'tg-st ' + s.cls;
     });
-  }
-
-  async function seedTelegramGifts() {
-    const missing = {};
-    for (const g of TG_GIFTS) {
-      const id = tgGiftId(g);
-      if (giftState.gifts[id]) continue;
-      missing[id] = tgCatalogRecord(g, true, 0);
-    }
-    const count = Object.keys(missing).length;
-    if (!count) return toast('Все 150 подарков уже в каталоге');
-    if (!confirm(`Добавить в каталог Palagram ${count} подарков Telegram? Они сразу появятся в приложении.`)) return;
-    const btn = $('#tgSeedAll');
-    if (btn) btn.disabled = true;
-    try {
-      await fbPatch('gifts', missing);
-      toast(`Добавлено в каталог: ${count}`);
-      await loadGifts();
-      renderTelegramGrid();
-    } catch (e) { toast(e.message); }
-    finally { if (btn) btn.disabled = false; }
   }
 
   async function tgLoadJson(relPath) {
@@ -941,18 +993,11 @@ textarea.fld{resize:vertical;min-height:92px}
     const g = TG_BY_ID[id];
     if (!g) return;
     const variants = g.u || [];
-    const state = { g, variant: '', path: tgBasePath(g), anim: null, token: 0, closed: false };
+    const state = { g, path: tgBasePath(g), anim: null, token: 0, closed: false };
     const overlay = document.createElement('div');
     overlay.className = 'overlay';
     const baseImg = 'gifts/' + g.id + '.webp';
     const baseFallback = tgCdnUrl('webp/by_name/' + g.id + '.webp');
-    const modelButtons = [
-      `<button class="gm-model on" data-variant="" title="До улучшения">${giftImgTag(baseImg, baseFallback, ' loading="lazy"')}<span>До улучшения</span><small>базовая</small></button>`,
-      ...variants.map(v => {
-        const img = tgCdnUrl('models/' + g.id + '/' + v + '.webp');
-        return `<button class="gm-model" data-variant="${esc(v)}" title="${esc(v)}">${giftImgTag(img, baseFallback, ' loading="lazy"')}<span>${esc(tgPretty(v))}</span><small>${esc(v)}</small></button>`;
-      }),
-    ].join('');
     overlay.innerHTML = `<div class="sheet gm-sheet">
       <div class="gm-head">
         <div style="display:flex;gap:10px;align-items:center;min-width:0">
@@ -962,21 +1007,20 @@ textarea.fld{resize:vertical;min-height:92px}
         <button class="btn ghost sm" data-close>Закрыть</button>
       </div>
       <div class="gm-stage" id="gmStage"><div class="gm-loading">Загружаю анимацию…</div></div>
-      <div class="gm-path" id="gmPath"></div>
-      <label class="lb">Модель</label>
-      <input class="fld" id="gmSearch" placeholder="Фильтр моделей по названию" style="padding:9px 11px;font-size:13px">
-      <div class="gm-models" id="gmModels">${modelButtons}</div>
-      <label class="lb">Каталог Palagram</label>
+      <div class="gm-path" id="gmPath">До улучшения · <code>${esc(tgBasePath(g))}</code></div>
+      <label class="lb">Каталог Palagram — выкладывает только админ</label>
       <div class="gm-catline" id="gmCatStatus"></div>
       <div class="row" style="margin-top:8px">
+        <input class="fld" id="gmTirage" type="number" min="1" step="1" value="1" placeholder="Тираж" style="width:110px;padding:10px">
         <input class="fld" id="gmPrice" type="number" min="0" step="1" value="0" placeholder="Цена, ${esc(currency)}" style="width:130px;padding:10px">
-        <button class="btn sm" id="gmPublish">Выложить в каталог</button>
+        <button class="btn sm" id="gmPublish">Выложить</button>
         <button class="btn ghost sm" id="gmHide" style="display:none">Скрыть</button>
       </div>
-      <label class="lb">Выдать выбранную модель</label>
+      <label class="lb">Выдача и улучшение — только админ</label>
       <div class="row">
         <input class="fld" id="gmNick" list="giftUsers" placeholder="Ник в Palagram (1–5)" style="flex:1;min-width:130px;padding:10px">
-        <button class="btn sm" id="gmGrant">Выдать</button>
+        <button class="btn sm" id="gmGrant">Выдать базовый</button>
+        <button class="btn sm" id="gmUpgrade">Улучшить</button>
         <button class="btn dg sm" id="gmRevoke">Изъять</button>
       </div>
       <div class="sub" id="gmHint" style="margin:10px 2px 0"></div>
@@ -984,30 +1028,42 @@ textarea.fld{resize:vertical;min-height:92px}
     document.body.appendChild(overlay);
 
     const stage = overlay.querySelector('#gmStage');
-    const syncCatUI = () => {
-      const rec = giftState.gifts[tgGiftId(g)] || null;
+    const tirageInput = overlay.querySelector('#gmTirage');
+    const priceInput = overlay.querySelector('#gmPrice');
+
+    const syncCatUI = (rec) => {
+      if (rec === undefined) rec = giftState.gifts[tgGiftId(g)] || null;
       const live = !!(rec && rec.live);
-      const priceInput = overlay.querySelector('#gmPrice');
+      if (rec && document.activeElement !== tirageInput) tirageInput.value = Math.max(1, tgTirage(rec));
       if (rec && document.activeElement !== priceInput) priceInput.value = Number(rec.p || 0);
       const cs = overlay.querySelector('#gmCatStatus');
       cs.innerHTML = rec
-        ? `В каталоге: <b style="color:${live ? 'var(--ok)' : 'var(--mut)'}">${live ? 'выложен' : 'черновик'}</b> · ID <code>${esc(tgGiftId(g))}</code>`
+        ? `В каталоге: <b style="color:${live ? 'var(--ok)' : 'var(--mut)'}">${live ? 'выложен' : 'черновик'}</b> · тираж <b>${tgTirage(rec)}</b> · осталось <b>${tgLeft(rec)}</b> · ID <code>${esc(tgGiftId(g))}</code>`
         : `Ещё не в каталоге · ID <code>${esc(tgGiftId(g))}</code>`;
       const pub = overlay.querySelector('#gmPublish');
       pub.textContent = rec ? (live ? 'Обновить' : 'Выложить') : 'Выложить в каталог';
       overlay.querySelector('#gmHide').style.display = rec && live ? '' : 'none';
     };
 
-    const selectVariant = (variant) => {
-      state.variant = variant || '';
-      state.path = state.variant ? tgVariantPath(g, state.variant) : tgBasePath(g);
-      overlay.querySelectorAll('.gm-model').forEach(b => b.classList.toggle('on', (b.dataset.variant || '') === state.variant));
-      const label = state.variant ? 'После улучшения · ' + tgPretty(state.variant) : 'До улучшения · базовая модель';
-      overlay.querySelector('#gmPath').innerHTML = `${esc(label)} · <code>${esc(state.path)}</code>`;
-      overlay.querySelector('#gmHint').textContent = state.variant
-        ? `Будет выдана модель после улучшения: ${tgPretty(state.variant)} (${state.variant})`
-        : 'Будет выдана базовая модель до улучшения';
-      playGiftModel(state, state.path, stage);
+    const refreshInfo = async () => {
+      let rec = null;
+      try { rec = await fbGet('gifts/' + tgGiftId(g)); } catch (e) { rec = giftState.gifts[tgGiftId(g)] || null; }
+      if (state.closed) return null;
+      if (rec) giftState.gifts[tgGiftId(g)] = rec;
+      else delete giftState.gifts[tgGiftId(g)];
+      syncCatUI(rec);
+      const stats = await tgClaimStats(g).catch(() => ({ owners: 0, upgraded: 0, list: [] }));
+      if (state.closed) return null;
+      const hint = overlay.querySelector('#gmHint');
+      const next = tgNextUpgrade(g, stats.upgraded);
+      const nextText = next
+        ? `Следующее улучшение №${next.ordinal} → ${tgPretty(next.variant)} (${next.variant})${next.cycle ? ' — список моделей идёт по кругу' : ''}`
+        : 'У этого подарка нет улучшенных моделей';
+      const owners = stats.list.length
+        ? '<br>' + stats.list.slice(0, 30).map(x => `@${esc(x.nick)} — ${x.up ? 'улучшен' + (x.un ? ' №' + x.un : '') : 'базовый'}`).join(' · ') + (stats.list.length > 30 ? ' …' : '')
+        : '';
+      hint.innerHTML = `${esc(nextText)}<br>Выдано: ${stats.owners} · улучшено: ${stats.upgraded}. Сначала «Выдать базовый», затем «Улучшить».${owners}`;
+      return { rec, stats, next };
     };
 
     const close = () => {
@@ -1021,55 +1077,96 @@ textarea.fld{resize:vertical;min-height:92px}
     const onKey = (e) => { if (e.key === 'Escape') close(); };
     document.addEventListener('keydown', onKey);
     overlay.addEventListener('click', (e) => { if (e.target === overlay || e.target.closest('[data-close]')) close(); });
-    overlay.querySelectorAll('.gm-model').forEach(b => b.onclick = () => selectVariant(b.dataset.variant || ''));
-    overlay.querySelector('#gmSearch').oninput = (e) => {
-      const q = e.target.value.trim().toLowerCase();
-      overlay.querySelectorAll('.gm-model').forEach(b => {
-        const v = b.dataset.variant || '';
-        const show = !q || v === '' || v.toLowerCase().includes(q) || tgPretty(v).toLowerCase().includes(q);
-        b.style.display = show ? '' : 'none';
-      });
-    };
+
     overlay.querySelector('#gmPublish').onclick = async () => {
-      const price = Math.max(0, Math.trunc(+overlay.querySelector('#gmPrice').value || 0));
+      const tirage = Math.max(0, Math.trunc(+tirageInput.value || 0));
+      if (tirage < 1) return toast('Укажите тираж больше 0');
+      const price = Math.max(0, Math.trunc(+priceInput.value || 0));
+      const gid = tgGiftId(g);
       try {
-        await fbPut('gifts/' + tgGiftId(g), tgCatalogRecord(g, true, price));
-        toast('Подарок выложен: ' + g.n);
+        const current = await fbGet('gifts/' + gid).catch(() => giftState.gifts[gid] || null);
+        const prevQ = tgTirage(current);
+        const issued = current ? Math.max(0, prevQ - tgLeft(current)) : 0;
+        const left = current ? Math.max(0, tirage - issued) : tirage;
+        const rec = tgCatalogRecord(g, true, price, tirage, left);
+        if (current && current.ts) rec.ts = current.ts;
+        await fbPut('gifts/' + gid, rec);
+        toast(`Подарок выложен: ${g.n} · тираж ${tirage}`);
         await loadGifts();
-        syncCatUI();
+        syncCatUI(rec);
+        await refreshInfo();
       } catch (e) { toast(e.message); }
     };
     overlay.querySelector('#gmHide').onclick = async () => {
-      const cur = giftState.gifts[tgGiftId(g)];
-      if (!cur) return;
+      const gid = tgGiftId(g);
       try {
-        const rec = tgCatalogRecord(g, false, cur.p || 0);
-        rec.ts = cur.ts || rec.ts;
-        await fbPut('gifts/' + tgGiftId(g), rec);
+        const current = (await fbGet('gifts/' + gid).catch(() => null)) || giftState.gifts[gid];
+        if (!current) return;
+        const rec = tgCatalogRecord(g, false, current.p || 0, Math.max(1, tgTirage(current)), tgLeft(current));
+        rec.ts = current.ts || rec.ts;
+        await fbPut('gifts/' + gid, rec);
         toast('Подарок скрыт');
         await loadGifts();
-        syncCatUI();
+        syncCatUI(rec);
+        await refreshInfo();
       } catch (e) { toast(e.message); }
     };
     overlay.querySelector('#gmGrant').onclick = async () => {
       const nick = validateGiftNick(overlay.querySelector('#gmNick').value);
       if (!nick) return;
       const gid = tgGiftId(g);
-      const variant = state.variant || '';
-      const n = variant ? `${g.n} · ${tgPretty(variant)}` : g.n;
       try {
-        await fbPut(`gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`, {
+        const cur = await fbGet('gifts/' + gid).catch(() => giftState.gifts[gid] || null);
+        if (!cur || !cur.live) return toast('Сначала выложите подарок в каталог');
+        if (tgLeft(cur) <= 0) return toast('Тираж закончился');
+        const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`;
+        const existing = await fbGet(claimPath).catch(() => null);
+        if (existing) return toast(`У @${nick} уже есть этот подарок`);
+        await fbPut(claimPath, {
           id: gid,
           e: g.e || '🎁',
-          n,
-          img: 'gifts/' + g.id + '.webp',
+          n: g.n,
+          img: baseImg,
           ts: Date.now(),
           tg: g.id,
-          m: variant,
-          tgs: state.path,
-          up: variant ? 1 : 0,
+          m: '',
+          tgs: tgBasePath(g),
+          up: 0,
+          un: 0,
         });
-        toast(`Выдан подарок @${nick}: ${n}`);
+        await fbPatch('gifts/' + gid, { left: Math.max(0, tgLeft(cur) - 1) });
+        toast(`Выдан базовый подарок @${nick}: ${g.n}`);
+        await loadGifts();
+        await refreshInfo();
+      } catch (e) { toast(e.message); }
+    };
+    overlay.querySelector('#gmUpgrade').onclick = async () => {
+      const nick = validateGiftNick(overlay.querySelector('#gmNick').value);
+      if (!nick) return;
+      if (!variants.length) return toast('У этого подарка нет улучшенных моделей');
+      const gid = tgGiftId(g);
+      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`;
+      try {
+        const existing = await fbGet(claimPath).catch(() => null);
+        if (!existing) return toast(`Сначала выдайте базовый подарок @${nick}`);
+        if (Number(existing.up || 0) > 0) return toast(`Подарок @${nick} уже улучшен`);
+        const stats = await tgClaimStats(g);
+        const next = tgNextUpgrade(g, stats.upgraded);
+        if (!next) return toast('Нет улучшенных моделей');
+        const modelPath = tgVariantPath(g, next.variant);
+        await fbPatch(claimPath, {
+          m: next.variant,
+          tgs: modelPath,
+          up: 1,
+          un: next.ordinal,
+          n: `${g.n} · ${tgPretty(next.variant)}`,
+          ts: Date.now(),
+        });
+        toast(`Улучшение №${next.ordinal} для @${nick}: ${tgPretty(next.variant)}`);
+        state.path = modelPath;
+        overlay.querySelector('#gmPath').innerHTML = `После улучшения №${next.ordinal} · <code>${esc(modelPath)}</code>`;
+        playGiftModel(state, modelPath, stage);
+        await refreshInfo();
       } catch (e) { toast(e.message); }
     };
     overlay.querySelector('#gmRevoke').onclick = async () => {
@@ -1078,13 +1175,20 @@ textarea.fld{resize:vertical;min-height:92px}
       const gid = tgGiftId(g);
       if (!confirm(`Изъять «${g.n}» у @${nick}?`)) return;
       try {
-        await fbDelete(`gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`);
+        const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`;
+        const existing = await fbGet(claimPath).catch(() => null);
+        if (!existing) return toast(`У @${nick} нет этого подарка`);
+        await fbDelete(claimPath);
+        await tgRestoreTirage(gid);
         toast('Подарок изъят');
+        await loadGifts();
+        await refreshInfo();
       } catch (e) { toast(e.message); }
     };
 
     syncCatUI();
-    selectVariant('');
+    playGiftModel(state, state.path, stage);
+    refreshInfo();
   }
 
   /* ---------------- именные администраторы ---------------- */
@@ -1239,7 +1343,7 @@ textarea.fld{resize:vertical;min-height:92px}
             <div class="card glass" style="margin-top:14px">
               <h2>Дроп подарков</h2>
               <div class="sub">Каталог Palagram → «Подарки». Выложенные подарки видны всем, черновики — только здесь. Выдача привязывается к нику в Palagram.</div>
-              <div class="sub" style="margin:14px 0 8px"><b>Встроенные подарки Telegram (all-tgs)</b> · базовая модель до улучшения — <code>tgs/by_name/&lt;имя&gt;.tgs</code>, улучшенные — <code>models/&lt;имя&gt;/</code></div>
+              <div class="sub" style="margin:14px 0 8px"><b>Встроенные подарки Telegram (all-tgs)</b> · выкладывает только админ: задайте тираж и цену. Базовая модель до улучшения — <code>tgs/by_name/&lt;имя&gt;.tgs</code>, улучшенные — <code>models/&lt;имя&gt;/</code>. Улучшение назначается по порядку: 1-й улучшивший получает 1-ю модель из папки, 2-й — 2-ю и т.д.</div>
               <div class="row" style="margin-bottom:8px">
                 <input class="fld" id="tgSearch" placeholder="Поиск подарка по названию или short_name" style="flex:1;min-width:160px;padding:10px">
                 <select class="fld" id="tgCat" style="width:154px;padding:10px">
@@ -1248,7 +1352,6 @@ textarea.fld{resize:vertical;min-height:92px}
                   <option value="unupgraded">Обычные</option>
                   <option value="regular">Стандартные</option>
                 </select>
-                <button class="btn sm" id="tgSeedAll">Выложить все 150</button>
               </div>
               <div class="sub" id="tgGiftInfo" style="margin-bottom:8px">Загрузка встроенного каталога…</div>
               <div class="tg-grid" id="tgGiftGrid"><div class="empty">Загрузка…</div></div>
@@ -1359,7 +1462,6 @@ textarea.fld{resize:vertical;min-height:92px}
     $('#zipImport').onclick = importZip;
     $('#tgSearch').oninput = (e) => { giftState.tgQuery = e.target.value; renderTelegramGrid(); };
     $('#tgCat').onchange = (e) => { giftState.tgCat = e.target.value; renderTelegramGrid(); };
-    $('#tgSeedAll').onclick = seedTelegramGifts;
     $('#giftGrant').onclick = grantGift;
     $('#giftRevoke').onclick = revokeGift;
     $('#adminCreate').onclick = createAdmin;

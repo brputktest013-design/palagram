@@ -3399,7 +3399,15 @@ fn GiftsModal() -> impl IntoView {
                                                 {gift_art(&gift.img, &gift.e, "gft-art")}
                                                 <b>{gift.n.clone()}</b>
                                                 <small>
-                                                    {if gift.up > 0 { "улучшен" } else { "получен" }}
+                                                    {if gift.up > 0 {
+                                                        if gift.un > 0 {
+                                                            format!("улучшен №{}", gift.un)
+                                                        } else {
+                                                            "улучшен".to_string()
+                                                        }
+                                                    } else {
+                                                        "получен".to_string()
+                                                    }}
                                                 </small>
                                             </div>
                                         }
@@ -3427,13 +3435,18 @@ fn GiftsModal() -> impl IntoView {
                                     .into_iter()
                                     .map(|gift| {
                                         let has = owned.iter().any(|id| id == &gift.id);
+                                        let status = if has {
+                                            "у вас есть".to_string()
+                                        } else if gift.q > 0 {
+                                            format!("в наличии: {}", gift.left.max(0))
+                                        } else {
+                                            "в каталоге".to_string()
+                                        };
                                         view! {
                                             <div class=if has { "gft-card on" } else { "gft-card" }>
                                                 {gift_art(&gift.img, &gift.e, "gft-art")}
                                                 <b>{gift.n.clone()}</b>
-                                                <small>
-                                                    {if has { "у вас есть" } else { "в каталоге" }}
-                                                </small>
+                                                <small>{status}</small>
                                             </div>
                                         }
                                     })
