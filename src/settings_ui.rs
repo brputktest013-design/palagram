@@ -23,7 +23,7 @@ fn hit(query: &str, keywords: &str) -> bool {
     q.split_whitespace().all(|token| hay.contains(token))
 }
 
-const KW_LOOK: &str = "оформление внешний вид тема цвет акцент палитра стекло размытие фон чата текст шрифт ник предпросмотр";
+const KW_LOOK: &str = "оформление внешний вид тема цвет акцент палитра стекло размытие фон чата текст шрифт ник предпросмотр стиль интерфейса iphone ios айфон android андроид";
 const KW_PRIVACY: &str = "конфиденциальность приватность сообщения пересылка статус онлайн приглашения группы чёрный список черный список блокировка";
 const KW_SECURITY: &str = "безопасность код пароль доступ блокировать сворачивание скрывать экран список чатов";
 const KW_CHATS: &str = "чаты звуки вибрация эффекты стикеры 3d вращение компактные сообщения лёгкий легкий режим скорость";
@@ -32,7 +32,7 @@ const KW_GROUPS: &str = "группы каналы боты новая груп�
 const KW_PREMIUM: &str = "premium премиум подписка стикеры";
 const KW_GIFTS: &str = "подарки подарок gifts коллекция";
 const KW_ACCOUNT: &str = "аккаунт профиль редактировать переписки скопировать данные выйти удалить";
-const KW_ABOUT: &str = "о приложении версия palagram локальные данные устройство";
+const KW_ABOUT: &str = "о приложении версия palagram локальные данные устройство android iphone ios айфон андроид";
 
 const ALL_KEYWORDS: [&str; 10] = [
     KW_LOOK,
@@ -187,6 +187,29 @@ fn PrivacyRow(
     }
 }
 
+/* ------------------------- стиль интерфейса ------------------------ */
+
+fn dom_ios_enabled() -> bool {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.document_element())
+        .map(|root| root.class_list().contains("ios"))
+        .unwrap_or(false)
+}
+
+fn set_ui_style(ios: bool) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    if let Some(root) = window.document().and_then(|document| document.document_element()) {
+        let _ = root.class_list().toggle_with_force("ios", ios);
+        let _ = root.set_attribute("data-style", if ios { "ios" } else { "android" });
+    }
+    if let Ok(Some(storage)) = window.local_storage() {
+        let _ = storage.set_item("palagram_style", if ios { "ios" } else { "android" });
+    }
+}
+
 /* ------------------------------ страница ---------------------------- */
 
 #[component]
@@ -207,6 +230,7 @@ pub fn SettingsPage() -> impl IntoView {
 fn SettingsBody(me: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let query = RwSignal::new(String::new());
+    let style_ios = RwSignal::new(dom_ios_enabled());
     let me_sv = StoredValue::new(me.clone());
 
     let owners_bots = Memo::new(move |_| {
@@ -423,6 +447,44 @@ fn SettingsBody(me: String) -> impl IntoView {
                 <span>"ОФОРМЛЕНИЕ"</span>
             </div>
             <div class="st-card glass" class:hidden=move || !hit(&query.get(), KW_LOOK)>
+                <div
+                    class="rw2 st-row st-style-row"
+                    class:hidden=move || {
+                        !hit(
+                            &query.get(),
+                            "стиль интерфейса вид оформление android iphone ios айфон андроид тема",
+                        )
+                    }
+                >
+                    <div class="st-row-head">
+                        <span class="st-row-title">
+                            <b>"Стиль интерфейса"</b>
+                            <small>"Android или iPhone — меняет вид всего приложения"</small>
+                        </span>
+                    </div>
+                    <div class="seg2 st-seg" role="group" aria-label="Стиль интерфейса">
+                        <button
+                            type="button"
+                            class:on=move || !style_ios.get()
+                            on:click=move |_| {
+                                style_ios.set(false);
+                                set_ui_style(false);
+                            }
+                        >
+                            "Android"
+                        </button>
+                        <button
+                            type="button"
+                            class:on=move || style_ios.get()
+                            on:click=move |_| {
+                                style_ios.set(true);
+                                set_ui_style(true);
+                            }
+                        >
+                            "iPhone"
+                        </button>
+                    </div>
+                </div>
                 <div
                     class="rw2 st-row st-accent-row"
                     class:hidden=move || !hit(&query.get(), "цвет акцент тема оформление палитра")
@@ -1014,7 +1076,15 @@ fn SettingsBody(me: String) -> impl IntoView {
             <div class="st-foot glass" class:hidden=move || !hit(&query.get(), KW_ABOUT)>
                 <i class="st-foot-ic">{icon("spark", 18, false)}</i>
                 <span>
-                    <b>"Palagram для Android"</b>
+                    <b>
+                        {move || {
+                            if style_ios.get() {
+                                "Palagram для iPhone"
+                            } else {
+                                "Palagram для Android"
+                            }
+                        }}
+                    </b>
                     <small>"Локальные чаты и медиа хранятся только на этом устройстве"</small>
                 </span>
                 <em>"Rust · WASM"</em>

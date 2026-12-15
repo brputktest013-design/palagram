@@ -7,7 +7,40 @@
       content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
     />
     <meta name="theme-color" content="#050506" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Palagram" />
+    <meta name="format-detection" content="telephone=no" />
     <title>Palagram</title>
+    <script>
+      (function () {
+        var root = document.documentElement;
+        try {
+          var ua = navigator.userAgent || "";
+          var platform = navigator.platform || "";
+          var touch = navigator.maxTouchPoints || 0;
+          var isIOS =
+            /iPad|iPhone|iPod/.test(ua) ||
+            /PalagramIOS/.test(ua) ||
+            (platform === "MacIntel" && touch > 1);
+          var forced = "";
+          try {
+            forced = localStorage.getItem("palagram_style") || "";
+          } catch (e) {}
+          try {
+            var q = new URLSearchParams(location.search).get("style");
+            if (q === "ios" || q === "android") forced = q;
+          } catch (e) {}
+          var useIOS = forced ? forced === "ios" : isIOS;
+          if (useIOS) root.classList.add("ios");
+          root.setAttribute("data-style", useIOS ? "ios" : "android");
+        } catch (e) {}
+      })();
+    </script>
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <link rel="icon" type="image/png" href="./icons/favicon.png" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -16,7 +49,10 @@
     />
     <link data-trunk rel="css" href="styles/base.css" />
     <link data-trunk rel="css" href="styles/app.css" />
+    <link data-trunk rel="css" href="styles/ios.css" />
     <link data-trunk rel="copy-file" href="styles/chat-bg.svg" />
+    <link data-trunk rel="copy-file" href="assets/manifest.webmanifest" />
+    <link data-trunk rel="copy-dir" href="assets/icons" />
     <link data-trunk rel="copy-dir" href="gifts" />
     <link data-trunk rel="copy-file" href="firebase-config.json" />
     <link data-trunk rel="rust" />

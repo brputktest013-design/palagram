@@ -9,4 +9,12 @@
 /android/local.properties
 /firebase-config.local.json
 /ota.json
+/ios/Palagram.xcodeproj/
+/ios/build/
+/ios/DerivedData/
+/ios/Payload/
+/ios/Palagram-unsigned.ipa
+/ios/Palagram-unsigned.ipa.sha256
+/ios/www/*
+!/ios/www/.gitkeep
 .DS_Store

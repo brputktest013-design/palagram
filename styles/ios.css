@@ -1,0 +1,1436 @@
+/* Palagram — стиль iPhone (iOS).
+   Подключается всегда, но применяется только при классе `ios` на <html>:
+   автоматически на iPhone/iPad и в iOS-приложении, либо вручную в настройках. */
+
+html.ios {
+    --ios-bg: #000;
+    --ios-bg2: #1c1c1e;
+    --ios-bg3: #2c2c2e;
+    --ios-bg4: #3a3a3c;
+    --ios-sep: rgba(84, 84, 88, 0.6);
+    --ios-label: #fff;
+    --ios-label2: rgba(235, 235, 245, 0.6);
+    --ios-label3: rgba(235, 235, 245, 0.3);
+    --ios-blue: #0a84ff;
+    --ios-green: #30d158;
+    --ios-red: #ff453a;
+    --ios-orange: #ff9f0a;
+    --ios-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+        "Onest", system-ui, sans-serif;
+    --tx: #fff;
+    --mut: rgba(235, 235, 245, 0.6);
+    --ed: rgba(255, 255, 255, 0.12);
+    color-scheme: dark;
+}
+
+html.ios,
+html.ios body {
+    font-family: var(--ios-font);
+    background: #000;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+}
+
+html.ios ::-webkit-scrollbar {
+    display: none;
+    width: 0;
+    height: 0;
+}
+
+html.ios button,
+html.ios input,
+html.ios textarea {
+    font-family: inherit;
+}
+
+/* ------------------------------ материалы ------------------------------ */
+
+html.ios .glass {
+    background: rgba(28, 28, 30, 0.78);
+    -webkit-backdrop-filter: blur(26px) saturate(180%);
+    backdrop-filter: blur(26px) saturate(180%);
+    border: 0.5px solid rgba(255, 255, 255, 0.14);
+    box-shadow: none;
+}
+
+html.ios .lite .glass,
+html.ios.lite .glass,
+html.ios .lite .nav,
+html.ios .lite .chh,
+html.ios .lite .cw,
+html.ios .lite .st-search,
+html.ios .lite .reply-bar,
+html.ios .lite .attach-glass {
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    background: rgba(28, 28, 30, 0.98) !important;
+}
+
+/* ------------------------------ элементы ------------------------------- */
+
+html.ios .btn {
+    padding: 13px 20px;
+    border-radius: 14px;
+    font-weight: 600;
+    font-size: 16px;
+    color: #fff;
+    background: var(--ac);
+    box-shadow: none;
+    text-align: center;
+    transition: opacity 0.15s ease, transform 0.15s ease, filter 0.15s ease;
+}
+
+html.ios .btn:active {
+    transform: scale(0.98);
+    filter: brightness(0.9);
+}
+
+html.ios .ib {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: rgba(120, 120, 128, 0.24);
+    border: 0;
+    color: #fff;
+    transition: background 0.15s ease, transform 0.15s ease, opacity 0.15s ease;
+}
+
+html.ios .ib:active {
+    background: rgba(120, 120, 128, 0.36);
+    transform: scale(0.93);
+}
+
+html.ios .ib.sm {
+    width: 28px;
+    height: 28px;
+}
+
+html.ios .pillb {
+    padding: 8px 14px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.22);
+    border: 0;
+    font-weight: 500;
+    font-size: 14px;
+    color: var(--ac);
+}
+
+html.ios .chip {
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.2);
+    border: 0;
+    font-weight: 500;
+    color: #fff;
+}
+
+html.ios .card {
+    background: var(--ios-bg2);
+    border: 0;
+    border-radius: 14px;
+    padding: 2px 16px;
+    margin-top: 10px;
+}
+
+html.ios .fld {
+    padding: 13px 16px;
+    border-radius: 12px;
+    background: var(--ios-bg2);
+    border: 0;
+    box-shadow: none;
+}
+
+html.ios .fld:focus-within {
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--ac) 65%, transparent);
+}
+
+html.ios .srch {
+    margin: 6px 0 10px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: var(--ios-bg2);
+    border: 0;
+    color: var(--ios-label2);
+}
+
+html.ios .srch input {
+    font-size: 16px;
+    color: #fff;
+}
+
+html.ios .srch input::placeholder {
+    color: var(--ios-label2);
+}
+
+html.ios .seg2 {
+    padding: 2px;
+    border-radius: 9px;
+    background: rgba(120, 120, 128, 0.24);
+    box-shadow: none;
+    gap: 2px;
+}
+
+html.ios .seg2 button {
+    padding: 6px 12px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #fff;
+    transition: background 0.18s ease;
+}
+
+html.ios .seg2 .on {
+    background: #636366;
+    color: #fff;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18);
+}
+
+html.ios .seg3 {
+    margin: 8px 12px;
+    padding: 2px;
+    border-radius: 9px;
+    background: rgba(120, 120, 128, 0.24);
+    gap: 2px;
+}
+
+html.ios .seg3 button {
+    padding: 7px 8px;
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #fff;
+}
+
+html.ios .seg3 .on {
+    background: #636366;
+    color: #fff;
+}
+
+html.ios .cap {
+    padding: 18px 16px 7px;
+    color: var(--ios-label2);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+html.ios .bar {
+    margin: 0 12px 6px;
+    padding: 9px 14px;
+    border-radius: 12px;
+    background: var(--ios-bg2);
+    border: 0;
+    font-size: 13px;
+}
+
+html.ios .pinb {
+    margin: 0 12px 6px;
+    padding: 9px 12px;
+    border-radius: 12px;
+    background: var(--ios-bg2);
+    border-left: 3px solid var(--ac);
+}
+
+html.ios .greet {
+    border-radius: 18px;
+    background: var(--ios-bg2) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+html.ios .empty2 {
+    padding: 44px 18px;
+    color: var(--ios-label2);
+}
+
+html.ios .nfo {
+    border-radius: 12px;
+    background: var(--ios-bg2);
+    border: 1px solid transparent;
+}
+
+html.ios .nfo.on {
+    border-color: var(--ac);
+    box-shadow: none;
+    background: color-mix(in srgb, var(--ac) 14%, var(--ios-bg2));
+}
+
+/* ------------------------------- логин --------------------------------- */
+
+html.ios #login {
+    background: #000;
+}
+
+html.ios #login form {
+    padding: 30px 22px 24px;
+    border-radius: 20px;
+    background: var(--ios-bg2) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+    gap: 13px;
+}
+
+html.ios #login .brand {
+    width: 72px;
+    height: 72px;
+    border-radius: 23%;
+    box-shadow: 0 10px 26px color-mix(in srgb, var(--ac) 35%, transparent);
+}
+
+html.ios #login h1 {
+    font-size: 28px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    text-align: center;
+}
+
+html.ios #login p {
+    text-align: center;
+    color: var(--ios-label2);
+}
+
+/* --------------------------- страницы и списки -------------------------- */
+
+html.ios #app {
+    background: #000;
+}
+
+html.ios .pg {
+    padding-bottom: calc(104px + env(safe-area-inset-bottom, 0px));
+    background: #000;
+}
+
+html.ios .in {
+    padding: 0 16px;
+}
+
+html.ios .top {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 0 8px;
+    gap: 8px;
+}
+
+html.ios .tt {
+    font-size: 17px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+html.ios .tt.big {
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    padding: 6px 0 2px;
+}
+
+html.ios .tt svg {
+    color: var(--ac);
+}
+
+html.ios .ch {
+    gap: 12px;
+    padding: 10px 2px;
+    border-bottom: 0.5px solid var(--ios-sep);
+    border-radius: 0;
+    transition: background 0.15s ease;
+}
+
+html.ios .ch:last-child {
+    border-bottom: 0;
+}
+
+html.ios .ch.on {
+    background: transparent;
+}
+
+html.ios .ch:active {
+    background: var(--ios-bg2);
+}
+
+html.ios .nmr {
+    font-size: 16px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+html.ios .lm {
+    font-size: 14px;
+    color: var(--ios-label2);
+}
+
+html.ios .mt small {
+    font-size: 12px;
+    color: var(--ios-label2);
+}
+
+html.ios .av {
+    box-shadow: none;
+}
+
+html.ios .bd {
+    font-size: 12px;
+    font-weight: 600;
+    min-width: 21px;
+    padding: 1px 6px;
+    color: #fff;
+    background: var(--ac);
+}
+
+html.ios .bd.mu {
+    background: rgba(120, 120, 128, 0.5);
+    color: #fff;
+}
+
+/* ---------------------------- нижняя навигация -------------------------- */
+
+html.ios .nav {
+    left: 0 !important;
+    right: 0 !important;
+    bottom: 0 !important;
+    transform: none !important;
+    width: 100% !important;
+    padding: 5px 6px calc(3px + env(safe-area-inset-bottom, 0px)) !important;
+    border-radius: 0 !important;
+    background: rgba(18, 18, 20, 0.82) !important;
+    border: 0 !important;
+    border-top: 0.5px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+    backdrop-filter: blur(24px) saturate(180%) !important;
+}
+
+html.ios .nav .ind {
+    display: none !important;
+}
+
+html.ios .nav button {
+    padding: 5px 0 3px;
+    gap: 3px;
+    border-radius: 0;
+    font-size: 10px;
+    font-weight: 500;
+    color: rgba(235, 235, 245, 0.55);
+    transition: color 0.15s ease, transform 0.15s ease;
+}
+
+html.ios .nav button svg {
+    width: 24px;
+    height: 24px;
+}
+
+html.ios .nav button.on {
+    color: var(--ac);
+}
+
+html.ios .nav button.on svg {
+    animation: none;
+}
+
+html.ios .nav button:active {
+    transform: scale(0.92);
+}
+
+html.ios .nav button .bd {
+    position: absolute;
+    top: 1px;
+    left: calc(50% + 6px);
+    right: auto;
+    min-width: 17px;
+    padding: 1px 5px;
+    font-size: 11px;
+    line-height: 1.25;
+    color: #fff;
+    background: var(--ios-red);
+}
+
+/* -------------------------------- чат ---------------------------------- */
+
+html.ios #chat {
+    background: #000 radial-gradient(circle, rgba(255, 255, 255, 0.04) 0 1.2px, transparent 1.8px) 0 0 / 26px 26px;
+}
+
+html.ios #chat[data-bg="1"] {
+    background:
+        radial-gradient(75% 42% at 15% 0%, color-mix(in srgb, var(--ac) 28%, transparent), transparent 70%),
+        radial-gradient(65% 42% at 95% 100%, rgba(10, 132, 255, 0.22), transparent 70%),
+        #000;
+}
+
+html.ios #chat[data-bg="2"] {
+    background: #000;
+}
+
+html.ios .chh {
+    z-index: 4;
+    gap: 6px;
+    padding: calc(6px + env(safe-area-inset-top, 0px)) 8px 6px;
+    background: rgba(18, 18, 20, 0.78);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.16);
+}
+
+html.ios .chh .ib {
+    background: transparent;
+    border: 0;
+    color: var(--ac);
+}
+
+html.ios .chh .ib:active {
+    background: rgba(120, 120, 128, 0.2);
+}
+
+html.ios .npill {
+    justify-content: center;
+    padding: 2px 4px;
+    border: 0;
+    border-radius: 0;
+    background: transparent !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+html.ios .npill .av {
+    width: 32px;
+    height: 32px;
+    font-size: 13px;
+}
+
+html.ios .npill > span b {
+    font-size: 15px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+html.ios .npill small {
+    font-size: 11px;
+    color: var(--ios-label2);
+}
+
+html.ios #msgs {
+    gap: 3px;
+    padding: 10px 12px 12px;
+}
+
+html.ios .mr {
+    gap: 0;
+}
+
+html.ios .m {
+    max-width: min(78%, 440px);
+    padding: 7px 12px 6px;
+    border-radius: 18px;
+    background: #26262a;
+    border: 0;
+    box-shadow: none;
+    font-size: calc(var(--fs) + 1px);
+    line-height: 1.32;
+    letter-spacing: -0.005em;
+}
+
+html.ios .mr:not(.me) .m {
+    border-bottom-left-radius: 5px;
+}
+
+html.ios .m.me {
+    border-radius: 18px 18px 5px 18px;
+    background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--ac) 42%, #0a84ff),
+        color-mix(in srgb, var(--ac) 32%, #0062df)
+    );
+    border: 0;
+    color: #fff;
+}
+
+html.ios .m.me .rp {
+    background: rgba(0, 0, 0, 0.2);
+    border-left-color: rgba(255, 255, 255, 0.7);
+}
+
+html.ios .m.me .rp b {
+    color: #fff;
+}
+
+html.ios .m small {
+    font-size: 11px;
+    color: rgba(235, 235, 245, 0.55);
+}
+
+html.ios .m.me small {
+    color: rgba(255, 255, 255, 0.72);
+}
+
+html.ios .m.st {
+    padding: 0;
+    background: none;
+    border-radius: 0;
+}
+
+html.ios .m.media-bubble {
+    padding: 5px 6px 4px;
+    border-radius: 18px;
+}
+
+html.ios .m.media-bubble.me {
+    border-radius: 18px 18px 5px 18px;
+}
+
+html.ios .m .rp,
+html.ios button.rp {
+    padding: 5px 9px;
+    border-radius: 11px;
+    border-left: 3px solid var(--ac);
+    background: rgba(255, 255, 255, 0.09);
+    font-size: 12.5px;
+    color: rgba(235, 235, 245, 0.72);
+}
+
+html.ios .m .rp b,
+html.ios button.rp b {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ac);
+}
+
+html.ios .fwd {
+    font-size: 11.5px;
+    font-weight: 500;
+    color: var(--ac);
+}
+
+html.ios .sn {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+html.ios .sysm span {
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.28);
+    -webkit-backdrop-filter: blur(16px);
+    backdrop-filter: blur(16px);
+    color: rgba(235, 235, 245, 0.75);
+    font-size: 12px;
+    font-weight: 500;
+}
+
+html.ios .mr::before {
+    background-color: rgba(120, 120, 128, 0.42);
+}
+
+html.ios .re em {
+    background: rgba(255, 255, 255, 0.16);
+}
+
+/* ------------------------------ вложения ------------------------------- */
+
+html.ios .md-photo,
+html.ios .md-video-wrap,
+html.ios .md-file,
+html.ios .md-missing,
+html.ios .md-loading {
+    border-radius: 14px;
+    border: 0;
+}
+
+html.ios .md-loading {
+    background:
+        linear-gradient(105deg, rgba(255, 255, 255, 0.04) 30%, rgba(255, 255, 255, 0.11) 50%, rgba(255, 255, 255, 0.04) 70%)
+        0 0 / 250% 100%,
+        var(--ios-bg3);
+}
+
+html.ios .md-video-wrap .md-video {
+    border-radius: 14px;
+}
+
+html.ios .md-open,
+html.ios .md-circle-open,
+html.ios .md-fdl {
+    background: rgba(0, 0, 0, 0.45);
+    border: 0;
+    -webkit-backdrop-filter: blur(12px);
+    backdrop-filter: blur(12px);
+}
+
+html.ios .md-file {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+html.ios .md-file.md-open {
+    background: rgba(0, 0, 0, 0.22);
+}
+
+html.ios .md-fext {
+    background: rgba(120, 120, 128, 0.32);
+    color: #fff;
+}
+
+html.ios .md-circle-wrap {
+    border-radius: 50%;
+}
+
+html.ios .md-circle {
+    border-radius: 50%;
+    border: 0;
+}
+
+html.ios .vp {
+    border-radius: 14px;
+}
+
+html.ios .vp-btn {
+    background: rgba(255, 255, 255, 0.16);
+    color: #fff;
+}
+
+html.ios .vp-wave {
+    background: var(--ac);
+}
+
+/* --------------------------- панель ввода ------------------------------- */
+
+html.ios .reply-bar {
+    margin: 0 10px 6px;
+    padding: 7px 8px 7px 10px;
+    border-radius: 14px;
+    background: rgba(44, 44, 46, 0.92) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    border-left: 0.5px solid rgba(255, 255, 255, 0.12) !important;
+}
+
+html.ios .reply-bar-accent {
+    width: 3px;
+    height: 28px;
+    border-radius: 3px;
+    background: var(--ac);
+    box-shadow: none;
+}
+
+html.ios .reply-bar-main b {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ac);
+}
+
+html.ios .reply-bar-main span {
+    font-size: 13px;
+    color: var(--ios-label2);
+}
+
+html.ios .upbar {
+    margin: 0 10px 6px;
+    padding: 10px 14px;
+    border-radius: 14px;
+    background: rgba(44, 44, 46, 0.92) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+}
+
+html.ios .cw {
+    gap: 8px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: rgba(18, 18, 20, 0.84);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    backdrop-filter: blur(24px) saturate(180%);
+    border-top: 0.5px solid rgba(255, 255, 255, 0.16);
+}
+
+html.ios .ib2 {
+    width: 36px;
+    height: 36px;
+    border-radius: 50%;
+    background: rgba(120, 120, 128, 0.24);
+    border: 0;
+    color: #fff;
+}
+
+html.ios .ib2:active {
+    background: rgba(120, 120, 128, 0.4);
+}
+
+html.ios .inw {
+    min-height: 38px;
+    padding: 0 6px 0 14px;
+    border-radius: 19px;
+    background: rgba(120, 120, 128, 0.2);
+    border: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+html.ios .inw input {
+    padding: 8px 0;
+    font-size: 16px;
+}
+
+html.ios .kb {
+    width: 34px;
+    height: 34px;
+    border-radius: 50%;
+    color: var(--ios-label2);
+}
+
+html.ios .go {
+    background: var(--ac);
+    color: #12081f;
+    border-color: transparent;
+    box-shadow: none;
+}
+
+html.ios .attach-back {
+    background: rgba(0, 0, 0, 0.45);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+}
+
+html.ios .attach-glass {
+    left: 10px;
+    right: 10px;
+    bottom: calc(62px + env(safe-area-inset-bottom, 0px));
+    gap: 4px;
+    padding: 12px 8px;
+    border-radius: 20px !important;
+    background: rgba(38, 38, 40, 0.94) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.14) !important;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5) !important;
+}
+
+html.ios .attach-item {
+    gap: 6px;
+    padding: 8px 2px;
+    border-radius: 14px;
+    font-size: 11.5px;
+    font-weight: 500;
+}
+
+html.ios .attach-item:active {
+    background: rgba(255, 255, 255, 0.08);
+}
+
+html.ios .attach-ic {
+    width: 50px;
+    height: 50px;
+    border-radius: 50%;
+    box-shadow: none;
+}
+
+html.ios .attach-ic.photo {
+    background: linear-gradient(180deg, #5ac8fa, #0a84ff);
+}
+
+html.ios .attach-ic.video {
+    background: linear-gradient(180deg, #ffb340, #ff9500);
+}
+
+html.ios .attach-ic.circle {
+    background: linear-gradient(180deg, #ff6482, #ff375f);
+}
+
+html.ios .attach-ic.file {
+    background: linear-gradient(180deg, #bfa4ff, #7a5cff);
+}
+
+html.ios .pk {
+    background: rgba(18, 18, 20, 0.96);
+    border-top: 0.5px solid rgba(255, 255, 255, 0.14);
+}
+
+html.ios .pkb h5 {
+    font-size: 13px;
+    font-weight: 600;
+    color: var(--ios-label2);
+}
+
+html.ios .eg button:active {
+    background: rgba(120, 120, 128, 0.28);
+}
+
+html.ios .stc {
+    border-radius: 12px;
+    background: rgba(120, 120, 128, 0.16);
+}
+
+/* ------------------------ контекстное меню ------------------------------ */
+
+html.ios #menu {
+    width: 240px;
+    padding: 5px;
+    border-radius: 14px;
+    background: rgba(44, 44, 46, 0.9) !important;
+    border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
+    box-shadow: 0 16px 40px rgba(0, 0, 0, 0.5) !important;
+    -webkit-backdrop-filter: blur(30px) saturate(180%) !important;
+    backdrop-filter: blur(30px) saturate(180%) !important;
+}
+
+html.ios .mi {
+    padding: 10px 12px;
+    border-radius: 10px;
+    font-size: 15px;
+}
+
+html.ios .mi:hover,
+html.ios .mi:active {
+    background: rgba(255, 255, 255, 0.12);
+}
+
+html.ios .emo {
+    border-bottom: 0.5px solid var(--ios-sep);
+    padding: 2px 2px 6px;
+}
+
+/* -------------------------- модальные окна ------------------------------ */
+
+html.ios #adm {
+    align-items: flex-end;
+    padding: 0;
+    background: rgba(0, 0, 0, 0.55);
+}
+
+html.ios .mod {
+    width: min(560px, 100%);
+    max-height: 92vh;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    border-radius: 20px 20px 0 0 !important;
+    background: rgba(28, 28, 30, 0.97) !important;
+    border: 0 !important;
+    border-top: 0.5px solid rgba(255, 255, 255, 0.18) !important;
+    box-shadow: 0 -14px 44px rgba(0, 0, 0, 0.5) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    animation: iosSheetUp 0.34s cubic-bezier(0.32, 0.72, 0, 1);
+}
+
+html.ios .mod::before {
+    content: "";
+    display: block;
+    width: 38px;
+    height: 5px;
+    margin: 8px auto 2px;
+    border-radius: 3px;
+    background: rgba(235, 235, 245, 0.3);
+}
+
+html.ios .mp {
+    padding: 12px 18px 18px;
+}
+
+html.ios .mh h2 {
+    font-size: 18px;
+    font-weight: 600;
+    letter-spacing: -0.01em;
+}
+
+html.ios .lb {
+    margin: 14px 0 6px;
+    color: var(--ios-label2);
+    font-size: 13px;
+    font-weight: 500;
+}
+
+html.ios .wide,
+html.ios .wide2 {
+    border-radius: 12px;
+}
+
+@keyframes iosSheetUp {
+    from {
+        transform: translateY(100%);
+    }
+    to {
+        transform: none;
+    }
+}
+
+@media (min-width: 700px) {
+    html.ios #adm {
+        align-items: center;
+        padding: 20px;
+    }
+
+    html.ios .mod {
+        border-radius: 20px !important;
+        border: 0.5px solid rgba(255, 255, 255, 0.16) !important;
+        padding-bottom: 0;
+        animation: iosSheetPop 0.26s cubic-bezier(0.32, 0.72, 0, 1);
+    }
+
+    @keyframes iosSheetPop {
+        from {
+            transform: translateY(18px) scale(0.97);
+            opacity: 0;
+        }
+        to {
+            transform: none;
+            opacity: 1;
+        }
+    }
+}
+
+/* --------------------------- чёрный список ------------------------------ */
+
+html.ios .blk-row {
+    padding: 9px 10px;
+    border-radius: 12px;
+    background: var(--ios-bg3);
+    border: 0;
+}
+
+html.ios .blk-search {
+    margin: 11px 0 8px;
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: var(--ios-bg3);
+    border: 0;
+}
+
+html.ios .blk-search input {
+    font-size: 16px;
+}
+
+html.ios .blk-clear {
+    background: rgba(120, 120, 128, 0.4);
+    color: #fff;
+}
+
+html.ios .blk-btn {
+    padding: 7px 13px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.3);
+    border: 0;
+    font-weight: 500;
+}
+
+html.ios .blk-btn.danger {
+    color: var(--ios-red);
+    background: rgba(255, 69, 58, 0.16);
+}
+
+/* ---------------------- просмотрщик вложений ---------------------------- */
+
+html.ios #mview,
+html.ios .mview {
+    background: #000;
+}
+
+html.ios .mview-top {
+    padding: calc(8px + env(safe-area-inset-top, 0px)) 10px 8px;
+    gap: 8px;
+    border-radius: 0 !important;
+    border: 0 !important;
+    border-bottom: 0.5px solid rgba(255, 255, 255, 0.14) !important;
+    background: rgba(18, 18, 20, 0.8) !important;
+}
+
+html.ios .mview-top .ib {
+    background: rgba(120, 120, 128, 0.26);
+}
+
+html.ios .mview-title b {
+    font-size: 15px;
+    font-weight: 600;
+}
+
+html.ios .mview-filecard,
+html.ios .mview-voice,
+html.ios .mview-missing {
+    border-radius: 16px !important;
+    background: var(--ios-bg2) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+}
+
+/* -------------------------- запись медиа -------------------------------- */
+
+html.ios .recbar {
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    background: rgba(18, 18, 20, 0.88);
+    -webkit-backdrop-filter: blur(24px);
+    backdrop-filter: blur(24px);
+    border-top: 0.5px solid rgba(255, 255, 255, 0.16);
+}
+
+html.ios .rec-cancel {
+    background: rgba(120, 120, 128, 0.26);
+    border-radius: 50%;
+}
+
+html.ios .rec-send,
+html.ios .rec-ok {
+    background: var(--ac);
+    color: #12081f;
+}
+
+/* ------------------------------ настройки ------------------------------- */
+
+html.ios .st-ambient {
+    opacity: 0.35;
+}
+
+html.ios .st-in {
+    padding: 0 16px;
+}
+
+html.ios .st-top {
+    padding-top: calc(10px + env(safe-area-inset-top, 0px));
+    padding-bottom: 4px;
+}
+
+html.ios .st-title {
+    font-size: 34px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+}
+
+html.ios .st-subtitle {
+    font-size: 13px;
+    color: var(--ios-label2);
+}
+
+html.ios .st-top-chip {
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.22) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+    font-size: 13px;
+    font-weight: 500;
+}
+
+html.ios .st-search {
+    padding: 9px 12px;
+    border-radius: 10px;
+    background: rgba(120, 120, 128, 0.22) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+html.ios .st-search input {
+    font-size: 16px;
+}
+
+html.ios .st-search-clear {
+    background: rgba(120, 120, 128, 0.45);
+    color: #fff;
+}
+
+html.ios .st-cap {
+    padding: 18px 16px 7px;
+    color: var(--ios-label2);
+    font-size: 13px;
+    font-weight: 500;
+    letter-spacing: 0.02em;
+    text-transform: uppercase;
+}
+
+html.ios .st-cap svg {
+    color: var(--ac);
+    opacity: 1;
+}
+
+html.ios .st-card,
+html.ios .st-hero,
+html.ios .st-preview,
+html.ios .st-empty,
+html.ios .st-foot {
+    border-radius: 14px !important;
+    background: var(--ios-bg2) !important;
+    border: 0 !important;
+    box-shadow: none !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+html.ios .st-card {
+    padding: 0 16px;
+    margin-bottom: 8px;
+}
+
+html.ios .st-hero {
+    padding: 16px;
+    margin-top: 6px;
+}
+
+html.ios .st-hero::before {
+    display: none;
+}
+
+html.ios .st-hero:active {
+    transform: scale(0.985);
+}
+
+html.ios .st-hero-name {
+    font-size: 20px;
+    font-weight: 700;
+    letter-spacing: -0.01em;
+}
+
+html.ios .st-hero-bio,
+html.ios .st-hero-sub {
+    color: var(--ios-label2);
+}
+
+html.ios .st-pill {
+    background: rgba(120, 120, 128, 0.24);
+    border: 0;
+    font-size: 12px;
+    font-weight: 500;
+}
+
+html.ios .st-pill.on {
+    background: color-mix(in srgb, var(--ac) 22%, transparent);
+    color: var(--ac);
+}
+
+html.ios .st-card .rw.st-row,
+html.ios .st-card .rw2.st-row {
+    border-top: 0.5px solid var(--ios-sep);
+}
+
+html.ios .st-card .rw.st-row:first-child,
+html.ios .st-card .rw2.st-row:first-child {
+    border-top: 0;
+}
+
+html.ios .st-card .rw.st-row {
+    padding: 11px 0;
+    gap: 11px;
+}
+
+html.ios .st-card button.rw.st-row:active {
+    opacity: 0.55;
+    transform: none;
+    background: transparent;
+}
+
+html.ios .st-card .st-row > span {
+    font-size: 15px;
+    letter-spacing: -0.01em;
+}
+
+html.ios .st-card .st-row > span small,
+html.ios .st-row-title small,
+html.ios .st-slider-label small {
+    margin-top: 2px;
+    color: var(--ios-label2);
+    font-size: 12px;
+}
+
+html.ios .st-card .ri.st-ri {
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    border: 0;
+    box-shadow: none;
+    font-size: 15px;
+    text-shadow: none;
+}
+
+html.ios .st-arrow {
+    color: var(--ios-label3);
+    opacity: 1;
+}
+
+html.ios .st-row-title,
+html.ios .st-slider-label {
+    font-size: 15px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+}
+
+html.ios .st-accent-code,
+html.ios .st-slider-val {
+    border: 0;
+    background: rgba(120, 120, 128, 0.22);
+    color: var(--ios-label2);
+    font-weight: 500;
+}
+
+html.ios .st-accent-code {
+    border-radius: 7px;
+}
+
+html.ios .st-toggle.on .st-sw {
+    background: var(--ios-green) !important;
+    box-shadow: none !important;
+}
+
+html.ios .st-sw {
+    width: 51px;
+    height: 31px;
+    border-radius: 999px;
+    background: rgba(120, 120, 128, 0.32);
+    box-shadow: none;
+}
+
+html.ios .st-sw::after {
+    top: 2px;
+    left: 2px;
+    width: 27px;
+    height: 27px;
+    background: #fff;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.15), 0 3px 1px rgba(0, 0, 0, 0.06);
+    transition: transform 0.28s cubic-bezier(0.25, 1.4, 0.4, 1);
+}
+
+html.ios .st-toggle.on .st-sw::after {
+    transform: translateX(20px);
+    background: #fff;
+}
+
+html.ios .st-slider-track {
+    height: 30px;
+}
+
+html.ios .st-slider-track input[type="range"] {
+    height: 4px;
+    background: linear-gradient(
+        90deg,
+        var(--ac) 0 var(--p, 0%),
+        rgba(120, 120, 128, 0.32) var(--p, 0%) 100%
+    );
+    box-shadow: none;
+}
+
+html.ios .st-slider-track input[type="range"]::-webkit-slider-thumb {
+    width: 26px;
+    height: 26px;
+    background: #fff;
+    border: 0;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35), 0 1px 1px rgba(0, 0, 0, 0.16);
+}
+
+html.ios .st-slider-track input[type="range"]::-moz-range-thumb {
+    width: 26px;
+    height: 26px;
+    background: #fff;
+    border: 0;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.35);
+}
+
+html.ios .st-swatch {
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.35);
+}
+
+html.ios .st-swatch.on {
+    box-shadow: 0 0 0 2px var(--ios-bg2), 0 0 0 4px var(--c);
+}
+
+html.ios .st-swatch-custom {
+    background: rgba(120, 120, 128, 0.2);
+    border: 1.5px dashed rgba(235, 235, 245, 0.3);
+    box-shadow: none;
+}
+
+html.ios .st-bgtile {
+    border-radius: 12px;
+    background: var(--ios-bg3);
+    border: 2px solid transparent;
+}
+
+html.ios .st-bgtile.on {
+    border-color: var(--ac);
+    background: var(--ios-bg3);
+    box-shadow: none;
+}
+
+html.ios .st-bgtile b {
+    font-size: 12px;
+    color: var(--ios-label2);
+}
+
+html.ios .st-bgtile.on b {
+    color: #fff;
+}
+
+html.ios .st-bg-prev {
+    border-radius: 8px;
+    border: 0;
+}
+
+html.ios .st-bgtile-check {
+    background: var(--ac);
+    color: #12081f;
+}
+
+html.ios .st-seg {
+    background: rgba(120, 120, 128, 0.24);
+    border-radius: 9px;
+    padding: 2px;
+    box-shadow: none;
+}
+
+html.ios .st-seg button {
+    border-radius: 7px;
+    font-size: 13px;
+    font-weight: 500;
+    color: #fff;
+}
+
+html.ios .st-seg .on {
+    background: #636366;
+    color: #fff;
+    box-shadow: 0 3px 8px rgba(0, 0, 0, 0.18);
+}
+
+html.ios .st-prev-bubble.in {
+    background: #26262a;
+    color: #fff;
+}
+
+html.ios .st-prev-bubble.out {
+    background: linear-gradient(
+        180deg,
+        color-mix(in srgb, var(--ac) 42%, #0a84ff),
+        color-mix(in srgb, var(--ac) 32%, #0062df)
+    );
+    color: #fff;
+}
+
+html.ios .st-prev-chip {
+    background: rgba(120, 120, 128, 0.24);
+}
+
+html.ios .st-preview {
+    padding: 14px;
+}
+
+html.ios .st-empty-btn {
+    border-radius: 12px;
+    background: var(--ac);
+    color: #12081f;
+}
+
+html.ios .st-foot {
+    padding: 14px;
+}
+
+html.ios .st-bottom-space {
+    height: calc(96px + env(safe-area-inset-bottom, 0px));
+}
+
+/* Строка выбора стиля «Android / iPhone» в настройках */
+html.ios .st-style-row .st-seg,
+.st-style-row .st-seg {
+    margin-top: 2px;
+}
+
+/* --------------------- уменьшенная анимация ----------------------------- */
+
+@media (prefers-reduced-motion: reduce) {
+    html.ios *,
+    html.ios *::before,
+    html.ios *::after {
+        animation-duration: 0.001ms !important;
+        transition-duration: 0.001ms !important;
+    }
+}

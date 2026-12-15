@@ -1,0 +1,102 @@
+name: Palagram IPA (unsigned)
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  ipa:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: "."
+
+      - name: Install Trunk and wasm-bindgen
+        uses: taiki-e/install-action@v2
+        with:
+          tool: trunk@0.22.2,wasm-bindgen-cli@0.2.130
+
+      - name: Build bundled web app
+        run: trunk build --release --public-url ./
+
+      - name: Copy web assets into iOS bundle folder
+        run: |
+          rm -rf ios/www
+          mkdir -p ios/www
+          cp -R dist/. ios/www/
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        working-directory: ios
+        run: xcodegen generate
+
+      - name: Show Xcode version
+        run: xcodebuild -version
+
+      - name: Build unsigned app
+        working-directory: ios
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project Palagram.xcodeproj \
+            -scheme Palagram \
+            -configuration Release \
+            -sdk iphoneos \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            DEVELOPMENT_TEAM="" \
+            -destination 'generic/platform=iOS' \
+            build
+
+      - name: Package unsigned IPA
+        working-directory: ios
+        run: |
+          rm -rf Payload Palagram-unsigned.ipa
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/Palagram.app Payload/Palagram.app
+          zip -qry Palagram-unsigned.ipa Payload
+          shasum -a 256 Palagram-unsigned.ipa | tee Palagram-unsigned.ipa.sha256
+          ls -lh Palagram-unsigned.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: palagram-ipa-unsigned
+          path: |
+            ios/Palagram-unsigned.ipa
+            ios/Palagram-unsigned.ipa.sha256
+          if-no-files-found: error
+
+      - name: Publish latest unsigned IPA
+        if: github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ipa-latest
+          name: Palagram IPA (unsigned, iOS)
+          body: |
+            Свежая сборка Palagram для iPhone/iPad в фирменном стиле iOS.
+            IPA без подписи: перед установкой подпишите его своим Apple ID
+            (AltStore, Sideloadly, Scarlet и т.п.) или установите через TrollStore.
+            Версия: 1.0.0 (сборка ${{ github.run_number }}).
+          files: |
+            ios/Palagram-unsigned.ipa
+            ios/Palagram-unsigned.ipa.sha256
+          prerelease: true
+          make_latest: false

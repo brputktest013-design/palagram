@@ -2,21 +2,29 @@
 
 Palagram, переписанный на Rust/Leptos с сохранением оригинального вида.
 Сайт собирается в `wasm32-unknown-unknown`, Android-приложение — WebView-обёртка,
-APK собирается и подписывается в GitHub Actions.
+APK собирается и подписывается в GitHub Actions. Для iPhone/iPad есть отдельный
+стиль iOS (`styles/ios.css`) и нативная WebView-обёртка без подписи (IPA).
 
 - Сайт: https://brputktest013-design.github.io/palagram/
-- APK: https://github.com/brputktest013-design/palagram/releases/tag/apk-latest
+- APK (Android): https://github.com/brputktest013-design/palagram/releases/tag/apk-latest
+- IPA (iPhone, без подписи): https://github.com/brputktest013-design/palagram/releases/tag/ipa-latest
 - Бот и админка: **[BOT-ADMIN.md](BOT-ADMIN.md)**
 
 ## Что внутри
 
 - `src/` — Leptos-приложение (лента, чаты, профиль, настройки, вход по коду из бота).
-- `styles/` — оригинальные стили Palagram.
+- `styles/` — стили Palagram: `base.css`, `app.css` и `ios.css` (стиль iPhone,
+  включается классом `ios` на `<html>`: автоматически на iPhone/iPad и в
+  iOS-приложении, либо вручную в настройках «Стиль интерфейса: Android / iPhone»
+  или через `?style=ios` / `?style=android`).
 - `server/tgbot.php` — Telegram-бот: номер, код входа, ник, API для сайта и админки.
 - `server/admin.html` — отдельная админ-панель.
 - `android/` — Android-приложение со встроенным сайтом (WASM внутри APK).
+- `ios/` — iOS-приложение (WKWebView + локальный сервер + нативный мост),
+  подробности в [ios/README.md](ios/README.md).
 - `.github/workflows/pages.yml` — сборка и публикация сайта на GitHub Pages.
 - `.github/workflows/android.yml` — подписанный APK, `ota.json` и релиз `apk-latest`.
+- `.github/workflows/ios.yml` — неподписанный IPA и релиз `ipa-latest`.
 - `firebase-config.json` — Firebase Realtime Database и адрес API бота.
 
 ## Локальный запуск
@@ -99,6 +107,33 @@ trunk build --release --public-url ./
 cd android
 gradle :app:assembleRelease -PpalagramVersionCode=1 -PpalagramVersionName=1.0.1
 ```
+
+## IPA для iPhone/iPad (без подписи)
+
+После пуша в `main` workflow `Palagram IPA (unsigned)` на macOS:
+
+1. собирает сайт с относительными путями (`trunk build --release --public-url ./`);
+2. копирует `dist/` в `ios/www/` (папка `www` внутри бандла приложения);
+3. генерирует Xcode-проект через XcodeGen и собирает его с
+   `CODE_SIGNING_ALLOWED=NO`;
+4. упаковывает `Payload/Palagram.app` в `Palagram-unsigned.ipa` (+ SHA-256);
+5. публикует файлы в релизе `ipa-latest`.
+
+В iOS-приложении встроенный сайт открывается через локальный сервер на
+`http://localhost:47820` (безопасный origin для IndexedDB, камеры и микрофона),
+запросы к API идут через нативный мост, а стиль iPhone включается
+автоматически по User-Agent `PalagramIOS/...`. Порт фиксирован, чтобы данные
+аккаунта и медиакэш сохранялись между запусками.
+
+iOS не устанавливает IPA без подписи напрямую. Перед установкой подпишите
+`Palagram-unsigned.ipa` своим Apple ID через AltStore, Sideloadly, Scarlet,
+Feather и т.п. (бесплатная подпись действует 7 дней) либо установите через
+TrollStore на поддерживаемых версиях iOS. Инструкция по ручной сборке —
+в [ios/README.md](ios/README.md).
+
+Стиль интерфейса можно переключить и на сайте: в настройках есть пункт
+**«Стиль интерфейса: Android / iPhone»** (выбор хранится в `localStorage`,
+ключ `palagram_style`), а также параметры адреса `?style=ios` и `?style=android`.
 
 ## Безопасность
 

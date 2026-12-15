@@ -143,10 +143,20 @@ pub(crate) fn query_param(key: &str) -> Option<String> {
 }
 
 fn is_bundled_app() -> bool {
-    web_sys::window()
-        .and_then(|window| window.location().host().ok())
-        .map(|host| host == "appassets.androidplatform.net")
-        .unwrap_or(false)
+    let Some(window) = web_sys::window() else {
+        return false;
+    };
+    let host = window.location().host().unwrap_or_default();
+    if host == "appassets.androidplatform.net" {
+        return true;
+    }
+    if host == "localhost" || host == "127.0.0.1" {
+        let native = js_sys::Reflect::get(&window, &JsValue::from_str("__palagramNative"))
+            .ok()
+            .and_then(|value| value.as_string());
+        return native.as_deref() == Some("ios");
+    }
+    false
 }
 
 /// В APK адрес API фиксирован: старое значение из localStorage могло

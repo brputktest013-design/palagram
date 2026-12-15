@@ -2251,6 +2251,8 @@ button.rp span {
     font-weight: 600;
     box-shadow: 0 2px 9px color-mix(in srgb, var(--ac) 40%, transparent);
 }
+.st-style-row .st-seg { width: 100%; }
+.st-style-row .st-seg button { flex: 1; padding: 8px 12px; font-size: 13px; }
 
 .st-dyn-row { animation: stRowIn .22s ease-out; }
 @keyframes stRowIn {
