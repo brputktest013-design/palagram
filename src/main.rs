@@ -1,6 +1,7 @@
 mod app;
 mod firebase;
 mod icons;
+mod media;
 mod model;
 mod storage;
 

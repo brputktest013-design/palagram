@@ -1,11 +1,9 @@
 use gloo_net::http::Request;
-use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::rc::Rc;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlDivElement;
@@ -13,6 +11,25 @@ use web_sys::HtmlDivElement;
 use crate::icons::{avatar_style, icon};
 use crate::model::*;
 use crate::storage;
+
+#[path = "chat_common.rs"]
+mod chat_common;
+#[path = "chat_circle.rs"]
+mod chat_circle;
+#[path = "chat_ui.rs"]
+mod chat_ui;
+#[path = "chat_media.rs"]
+mod chat_media;
+#[path = "media_viewer.rs"]
+mod media_viewer;
+#[path = "settings_ui.rs"]
+mod settings_ui;
+#[path = "blacklist.rs"]
+mod blacklist;
+pub use blacklist::BlacklistModal;
+pub use chat_ui::ChatView;
+pub use media_viewer::MediaViewer;
+pub use settings_ui::SettingsPage;
 
 #[derive(Clone, Copy)]
 struct Ctx {
@@ -22,6 +39,7 @@ struct Ctx {
     open_chat: RwSignal<Option<String>>,
     modal: RwSignal<Option<Modal>>,
     toast: RwSignal<Option<String>>,
+    viewer: RwSignal<Option<Media>>,
 }
 
 #[derive(Clone, PartialEq)]
@@ -36,6 +54,8 @@ enum Modal {
     ConfirmClearChats,
     ConfirmDeleteAccount,
     ConfirmDeleteChat(String),
+    ConfirmClearMedia,
+    Blacklist,
 }
 
 thread_local! {
@@ -476,31 +496,75 @@ fn close_chat(ctx: Ctx) {
 }
 
 fn send_message(ctx: Ctx, chat: &str, raw: &str) {
+    let _ = send_message_full(ctx, chat, raw, None, None);
+}
+
+/// Добавляет сообщение в чат. Поддерживает ответ (`rp`) и вложение (`media`).
+/// Возвращает `true`, если сообщение действительно отправлено.
+fn send_message_full(
+    ctx: Ctx,
+    chat: &str,
+    raw: &str,
+    rp: Option<u64>,
+    media: Option<Media>,
+) -> bool {
     let Some(me) = ctx.me.get_untracked() else {
-        return;
+        return false;
     };
     let text = raw.trim_end().to_string();
-    if text.trim().is_empty() {
-        return;
+    if media.is_none() && text.trim().is_empty() {
+        return false;
     }
     let key = ctx.state.with_untracked(|s| s.chat_key(&me, chat));
+    let rp = rp.filter(|target| {
+        ctx.state.with_untracked(|s| {
+            s.messages(&me, chat)
+                .iter()
+                .any(|message| message.id == *target)
+        })
+    });
     let own = me == chat;
     let id = nid();
+    let has_media = media.is_some();
+    let bot_text = if chat == ROBOT && !has_media && !text.trim().is_empty() {
+        Some(text.clone())
+    } else {
+        None
+    };
     let message = Msg {
         id,
         f: me.clone(),
-        x: text.clone(),
+        x: text,
         t: now_time(),
         rd: own,
+        rp,
+        media,
         ..Default::default()
     };
     mark_fresh(id);
     ctx.state.update(|s| {
         s.msgs.entry(key).or_default().push(message);
     });
-    if chat == ROBOT {
+    if let Some(text) = bot_text {
         bot_reply(ctx, me, text);
     }
+    true
+}
+
+fn collect_media_ids<'a>(messages: impl Iterator<Item = &'a Msg>) -> Vec<String> {
+    messages
+        .filter_map(|message| message.media.as_ref().map(|media| media.id.clone()))
+        .filter(|id| !id.is_empty())
+        .collect()
+}
+
+fn delete_media_ids(ids: Vec<String>) {
+    if ids.is_empty() {
+        return;
+    }
+    spawn_local(async move {
+        crate::media::delete_many(ids).await;
+    });
 }
 
 fn bot_reply(ctx: Ctx, me: String, text: String) {
@@ -717,6 +781,7 @@ pub fn app_root() -> impl IntoView {
     }
     let modal = RwSignal::new(None::<Modal>);
     let toast = RwSignal::new(None::<String>);
+    let viewer = RwSignal::new(None::<Media>);
     let ctx = Ctx {
         state,
         me,
@@ -724,6 +789,7 @@ pub fn app_root() -> impl IntoView {
         open_chat,
         modal,
         toast,
+        viewer,
     };
     provide_context(ctx);
     crate::firebase::start(state, me);
@@ -1103,6 +1169,7 @@ fn Main() -> impl IntoView {
                     .map(|name| view! { <ChatView name=name/> }.into_any())
             }}
             <ModalHost/>
+            <MediaViewer/>
         </div>
     }
 }
@@ -1688,7 +1755,9 @@ fn peer_rows(ctx: Ctx) -> Vec<PeerRow> {
                     } else {
                         let body = message.x.replace('\n', " ");
                         let body = if body.is_empty() {
-                            if message.s.is_some() {
+                            if let Some(media) = message.media.as_ref() {
+                                media.reply_label()
+                            } else if message.s.is_some() {
                                 "Стикер".into()
                             } else if message.img.is_some() {
                                 "Фото".into()
@@ -1980,469 +2049,6 @@ fn ChatsPage() -> impl IntoView {
 /* -------------------------------- chat ------------------------------ */
 
 const EMOJIS: &str = "😀 😃 😄 😁 😆 😅 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 😝 🤗 🤭 🤔 😐 😏 😒 🙄 😬 😌 😔 😴 😷 🤒 🤯 🥳 😎 🤓 🥺 😢 😭 😱 😤 😡 😈 💀 🤡 👻 👽 🤖 👍 👎 👌 ✌️ 🤞 🤟 🤘 🤙 👋 🤝 🙏 💪 👏 🙌 👀 ❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 💯 ✅ ❌ ✨ 💥 ⭐ 🔥 🎉 🎈 🎁 🚀 🌈 ☀️ 🌙 ⚡";
-
-#[component]
-fn ChatView(name: String) -> impl IntoView {
-    let ctx = expect_context::<Ctx>();
-    let draft = RwSignal::new(String::new());
-    let emoji = RwSignal::new(false);
-    let scroller = NodeRef::<html::Div>::new();
-    let me = ctx.me.get_untracked().unwrap_or_default();
-    let chat = name.clone();
-    let header_name = name.clone();
-    let status_name = name.clone();
-    let send_chat = name.clone();
-    let greeting_chat = name.clone();
-    let header_menu = name.clone();
-    let back_chat = name.clone();
-
-    let message_count = {
-        let me = me.clone();
-        let chat = chat.clone();
-        move || ctx.state.with(|s| s.messages(&me, &chat).len())
-    };
-
-    let scroll_me = me.clone();
-    let scroll_chat = chat.clone();
-    let first_scroll = Cell::new(true);
-    let last_scrolled_id = Cell::new(0u64);
-    Effect::new(move |_| {
-        let _ = message_count();
-        let node = scroller;
-        let first = first_scroll.replace(false);
-        let last_id = ctx.state.with(|s| {
-            s.messages(&scroll_me, &scroll_chat)
-                .last()
-                .map(|message| message.id)
-                .unwrap_or(0)
-        });
-        let own_last = ctx.state.with(|s| {
-            s.messages(&scroll_me, &scroll_chat)
-                .last()
-                .map(|message| message.f == scroll_me)
-                .unwrap_or(false)
-        });
-        let changed = last_id != last_scrolled_id.get();
-        last_scrolled_id.set(last_id);
-        spawn_local(async move {
-            gloo_timers::future::TimeoutFuture::new(if first { 60 } else { 30 }).await;
-            if let Some(element) = node.get() {
-                let element: &HtmlDivElement = &element;
-                let distance =
-                    element.scroll_height() - element.scroll_top() - element.client_height();
-                if first {
-                    let _ = element.set_scroll_top(element.scroll_height());
-                } else if changed && (distance < 240 || own_last) {
-                    let options = web_sys::ScrollToOptions::new();
-                    options.set_top(element.scroll_height() as f64);
-                    options.set_behavior(web_sys::ScrollBehavior::Smooth);
-                    let _ = element.scroll_to_with_scroll_to_options(&options);
-                }
-            }
-        });
-    });
-
-    let send_now = {
-        let chat = send_chat.clone();
-        move || {
-            let value = draft.get();
-            if value.trim().is_empty() {
-                return;
-            }
-            send_message(ctx, &chat, &value);
-            draft.set(String::new());
-        }
-    };
-    let send_now_click = send_now.clone();
-    let send_now_key = send_now;
-
-    let subtitle = {
-        let chat = status_name.clone();
-        let me = me.clone();
-        move || {
-            if chat == me {
-                return "Заметки для себя".to_string();
-            }
-            ctx.state.with(|s| {
-                if let Some(group) = s.groups.get(&chat) {
-                    return plural(
-                        group.m.len(),
-                        if group.k == "c" {
-                            "подписчик"
-                        } else {
-                            "участник"
-                        },
-                        if group.k == "c" {
-                            "подписчика"
-                        } else {
-                            "участника"
-                        },
-                        if group.k == "c" {
-                            "подписчиков"
-                        } else {
-                            "участников"
-                        },
-                    );
-                }
-                if let Some(user) = s.users.get(&chat) {
-                    if user.bot {
-                        return "бот".into();
-                    }
-                    if is_online(user) {
-                        return "в сети".into();
-                    }
-                    return "был(а) недавно".into();
-                }
-                String::new()
-            })
-        }
-    };
-
-    // Свайп от левого края закрывает чат, как в Telegram.
-    // Rc<Cell<..>> нужен, чтобы все обработчики касаний видели одно состояние.
-    let swipe_x = Rc::new(Cell::new(0.0f64));
-    let swipe_y = Rc::new(Cell::new(0.0f64));
-    let swipe_track = Rc::new(Cell::new(false));
-    let swipe_active = Rc::new(Cell::new(false));
-
-    let start_x = swipe_x.clone();
-    let start_y = swipe_y.clone();
-    let start_track = swipe_track.clone();
-    let start_active = swipe_active.clone();
-    let touch_start = move |ev: web_sys::TouchEvent| {
-        start_track.set(false);
-        start_active.set(false);
-        let Some(element) = ev
-            .current_target()
-            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
-        else {
-            return;
-        };
-        if element.class_list().contains("sel") {
-            return;
-        }
-        let Some(touch) = ev.touches().item(0) else {
-            return;
-        };
-        let x = touch.client_x() as f64;
-        let y = touch.client_y() as f64;
-        if x <= 44.0 {
-            start_track.set(true);
-            start_x.set(x);
-            start_y.set(y);
-        }
-    };
-
-    let move_x = swipe_x.clone();
-    let move_y = swipe_y.clone();
-    let move_track = swipe_track.clone();
-    let move_active = swipe_active.clone();
-    let touch_move = move |ev: web_sys::TouchEvent| {
-        if !move_track.get() {
-            return;
-        }
-        let Some(touch) = ev.touches().item(0) else {
-            return;
-        };
-        let dx = (touch.client_x() as f64 - move_x.get()).max(0.0);
-        let dy = (touch.client_y() as f64 - move_y.get()).abs();
-        if !move_active.get() {
-            if dx < 12.0 || dy > dx * 1.15 {
-                return;
-            }
-            move_active.set(true);
-        }
-        if let Some(element) = ev
-            .current_target()
-            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
-        {
-            let style = element.style();
-            let _ = style.set_property("transition", "none");
-            let _ =
-                style.set_property("transform", &format!("translate3d({:.0}px,0,0)", dx * 0.92));
-        }
-    };
-
-    let end_x = swipe_x.clone();
-    let end_track = swipe_track.clone();
-    let end_active = swipe_active.clone();
-    let touch_end = move |ev: web_sys::TouchEvent| {
-        let active = end_active.get();
-        end_track.set(false);
-        end_active.set(false);
-        if !active {
-            return;
-        }
-        let Some(element) = ev
-            .current_target()
-            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
-        else {
-            return;
-        };
-        let dx = ev
-            .changed_touches()
-            .item(0)
-            .map(|touch| (touch.client_x() as f64 - end_x.get()).max(0.0))
-            .unwrap_or(0.0);
-        let style = element.style();
-        if dx > 96.0 {
-            let _ = style.set_property("transition", "transform .2s cubic-bezier(.3,.9,.3,1)");
-            let _ = style.set_property("transform", "translate3d(100%,0,0)");
-            let expected = ctx.open_chat.get_untracked();
-            spawn_local(async move {
-                gloo_timers::future::TimeoutFuture::new(190).await;
-                if ctx.open_chat.get_untracked() == expected {
-                    ctx.open_chat.set(None);
-                }
-            });
-        } else {
-            let _ = style.set_property("transition", "transform .24s cubic-bezier(.2,1.2,.3,1)");
-            let _ = style.set_property("transform", "translate3d(0,0,0)");
-        }
-    };
-
-    let cancel_track = swipe_track.clone();
-    let cancel_active = swipe_active.clone();
-    let touch_cancel = move |ev: web_sys::TouchEvent| {
-        cancel_track.set(false);
-        cancel_active.set(false);
-        if let Some(element) = ev
-            .current_target()
-            .and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok())
-        {
-            let style = element.style();
-            let _ = style.set_property("transition", "transform .2s ease");
-            let _ = style.set_property("transform", "translate3d(0,0,0)");
-        }
-    };
-
-    view! {
-        <section
-            id="chat"
-            class="open"
-            attr:data-bg=move || ctx.state.with(|s| s.set.bg.to_string())
-            on:touchstart=touch_start
-            on:touchmove=touch_move
-            on:touchend=touch_end
-            on:touchcancel=touch_cancel
-        >
-            <div class="chh">
-                <button
-                    class="ib"
-                    aria-label="Назад"
-                    on:click=move |_| {
-                        let _ = &back_chat;
-                        close_chat(ctx);
-                    }
-                >
-                    {icon("back", 20, false)}
-                </button>
-                <button
-                    class="npill glass"
-                    on:click=move |_| {
-                        if header_name != me {
-                            ctx.modal.set(Some(Modal::Profile(header_name.clone())));
-                        }
-                    }
-                >
-                    <Ava name=name.clone() label=if name == me { "★".to_string() } else { String::new() } size=38/>
-                    <span>
-                        <b class="npill-name">
-                            {if name == me {
-                                "Избранное".to_string()
-                            } else {
-                                ctx.state.with(|s| s.display(&name))
-                            }}
-                        </b>
-                        <small>{subtitle.clone()}</small>
-                    </span>
-                </button>
-                <button
-                    class="ib"
-                    aria-label="Меню"
-                    on:click=move |_| ctx.modal.set(Some(Modal::ChatMenu(header_menu.clone())))
-                >
-                    {icon("more", 20, false)}
-                </button>
-            </div>
-            <div id="sc" node_ref=scroller>
-                <div id="msgs">
-                    {move || {
-                        let me_now = ctx.me.get().unwrap_or_default();
-                        let greeting = greeting_chat.clone();
-                        let list = ctx.state.with(|s| s.messages(&me_now, &chat).to_vec());
-                        if list.is_empty() {
-                            view! {
-                                <div class="greet glass">
-                                    <h4>"Здесь пока ничего нет…"</h4>
-                                    <p>"Отправьте сообщение или нажмите на приветствие ниже."</p>
-                                    <button
-                                        class="gw"
-                                        aria-label="Приветствие"
-                                        on:click=move |_| send_message(ctx, &greeting, "👋")
-                                    >
-                                        <span class="chat-empty-em">"👋"</span>
-                                    </button>
-                                </div>
-                            }
-                            .into_any()
-                        } else {
-                            list.into_iter()
-                                .map(|message| message_view(ctx, &me_now, &chat, message))
-                                .collect_view()
-                                .into_any()
-                        }
-                    }}
-                </div>
-            </div>
-            <div class="cw">
-                <button
-                    class="ib2"
-                    aria-label="Фото"
-                    on:click=move |_| show_toast(ctx, "Вложения пока не перенесены")
-                >
-                    {icon("clip", 21, false)}
-                </button>
-                <div class="inw">
-                    <input
-                        placeholder="Написать сообщение..."
-                        autocomplete="off"
-                        enterkeyhint="send"
-                        prop:value=move || draft.get()
-                        on:input=move |ev| draft.set(event_target_value(&ev))
-                        on:keydown=move |ev| {
-                            if ev.key() == "Enter" {
-                                ev.prevent_default();
-                                send_now_key();
-                            }
-                        }
-                    />
-                    <button
-                        class="kb"
-                        aria-label="Эмодзи"
-                        on:click=move |_| emoji.update(|v| *v = !*v)
-                    >
-                        {icon("smile", 20, false)}
-                    </button>
-                </div>
-                <button
-                    class="ib2 go"
-                    aria-label="Отправить"
-                    on:click=move |_| {
-                        if draft.get().trim().is_empty() {
-                            show_toast(ctx, "Голосовые сообщения пока не перенесены");
-                        } else {
-                            send_now_click();
-                        }
-                    }
-                >
-                    {move || {
-                        if draft.get().trim().is_empty() {
-                            icon("mic", 21, false)
-                        } else {
-                            icon("send", 21, false)
-                        }
-                    }}
-                </button>
-            </div>
-            <Show when=move || emoji.get()>
-                <div class="emoji-row">
-                    {EMOJIS
-                        .split(' ')
-                        .map(|emoji| {
-                            let value = emoji.to_string();
-                            let buffer = draft;
-                            view! {
-                                <button
-                                    on:click=move |_| {
-                                        let mut current = buffer.get();
-                                        current.push_str(&value);
-                                        buffer.set(current);
-                                    }
-                                >
-                                    {emoji}
-                                </button>
-                            }
-                        })
-                        .collect_view()}
-                </div>
-            </Show>
-        </section>
-    }
-}
-
-fn message_view(ctx: Ctx, me: &str, chat: &str, message: Msg) -> AnyView {
-    let own = message.f == me;
-    let group = ctx.state.with(|s| s.is_group(chat));
-    let sender = ctx.state.with(|s| s.display(&message.f));
-    let sender_hue = ctx
-        .state
-        .with(|s| s.users.get(&message.f).map(|u| u.hue).unwrap_or(0));
-    let tick = if own {
-        if !group && !message.rd {
-            " ✓"
-        } else if group {
-            " ✓"
-        } else {
-            " ✓✓"
-        }
-    } else {
-        ""
-    };
-    let fresh = take_fresh(message.id);
-    let bubble = match (own, fresh) {
-        (true, true) => "m me nw",
-        (true, false) => "m me",
-        (false, true) => "m nw",
-        (false, false) => "m",
-    };
-    let row_class = if own { "mr me" } else { "mr" };
-    let text = message.x.clone();
-    let time = format!("{}{}", message.t, tick);
-    view! {
-        <div class=row_class>
-            <div class=bubble>
-                {if group && !own {
-                    view! {
-                        <b class="sn" style=format!("color:hsl({sender_hue} 80% 72%)")>{sender}</b>
-                    }
-                    .into_any()
-                } else {
-                    ().into_any()
-                }}
-                {if message.s.is_some() {
-                    view! { <span style="font-size:42px">{message.s.clone().unwrap_or_default()}</span> }
-                        .into_any()
-                } else if let Some(image) = message.img.clone() {
-                    view! { <img src=image alt="" loading="lazy"/> }.into_any()
-                } else if let Some(voice) = message.v.clone() {
-                    view! {
-                        <div class="vc">
-                            "▶"
-                            <i>
-                                {(0..18)
-                                    .map(|index| {
-                                        view! {
-                                            <s style=format!("height:{}px", 25 + (message.id as usize + index * 7) % 65)></s>
-                                        }
-                                    })
-                                    .collect_view()}
-                            </i>
-                            {voice}
-                        </div>
-                    }
-                    .into_any()
-                } else if !text.is_empty() {
-                    view! { <span>{text}</span> }.into_any()
-                } else {
-                    ().into_any()
-                }}
-                <small>{time}</small>
-            </div>
-        </div>
-    }
-    .into_any()
-}
 
 /* ------------------------------- people ----------------------------- */
 
@@ -2895,403 +2501,6 @@ fn set_privacy(settings: &mut AppState, me: &str, key: &str, value: &str) {
     }
 }
 
-#[component]
-fn SettingToggle(
-    key: &'static str,
-    color: String,
-    icon_name: &'static str,
-    title: String,
-    desc: String,
-) -> impl IntoView {
-    let ctx = expect_context::<Ctx>();
-    view! {
-        <button
-            class="rw tg"
-            class:on=move || ctx.state.with(|s| get_toggle(&s.set, key))
-            on:click=move |_| ctx.state.update(|s| toggle_setting(&mut s.set, key))
-        >
-            <i class="ri" style=format!("--c:{color}")>{icon_name}</i>
-            <span>{title}<small>{desc}</small></span>
-            <i class="sw2"></i>
-        </button>
-    }
-}
-
-#[component]
-fn PrivacyRow(
-    key: &'static str,
-    color: String,
-    icon_name: &'static str,
-    title: String,
-    desc: String,
-) -> impl IntoView {
-    let ctx = expect_context::<Ctx>();
-    view! {
-        <div class="rw">
-            <i class="ri" style=format!("--c:{color}")>{icon_name}</i>
-            <span>{title}<small>{desc}</small></span>
-            <div class="seg2">
-                <button
-                    class:on=move || {
-                        ctx.state.with(|s| {
-                            ctx.me
-                                .get()
-                                .map(|me| get_privacy(s, &me, key) == "all")
-                                .unwrap_or(true)
-                        })
-                    }
-                    on:click=move |_| {
-                        if let Some(me) = ctx.me.get_untracked() {
-                            ctx.state.update(|s| set_privacy(s, &me, key, "all"));
-                        }
-                    }
-                >
-                    "Все"
-                </button>
-                <button
-                    class:on=move || {
-                        ctx.state.with(|s| {
-                            ctx.me
-                                .get()
-                                .map(|me| get_privacy(s, &me, key) == "none")
-                                .unwrap_or(false)
-                        })
-                    }
-                    on:click=move |_| {
-                        if let Some(me) = ctx.me.get_untracked() {
-                            ctx.state.update(|s| set_privacy(s, &me, key, "none"));
-                        }
-                    }
-                >
-                    "Никто"
-                </button>
-            </div>
-        </div>
-    }
-}
-
-#[component]
-fn SettingsPage() -> impl IntoView {
-    let ctx = expect_context::<Ctx>();
-    view! {
-        {move || {
-            let _ = ctx.state.get();
-            ctx.me.get().map(|me| view! { <SettingsBody me=me/> }.into_any())
-        }}
-    }
-}
-
-#[component]
-fn SettingsBody(me: String) -> impl IntoView {
-    let ctx = expect_context::<Ctx>();
-    let user = ctx
-        .state
-        .with(|s| s.users.get(&me).cloned())
-        .unwrap_or_default();
-    let owners_bots = ctx.state.with(|s| {
-        s.users
-            .values()
-            .filter(|u| u.bot && u.owner.as_deref() == Some(me.as_str()))
-            .map(|u| u.n.clone())
-            .collect::<Vec<_>>()
-    });
-    let my_groups = ctx.state.with(|s| {
-        s.groups
-            .values()
-            .filter(|g| g.own == me)
-            .map(|g| (g.id.clone(), g.dn.clone(), g.k.clone()))
-            .collect::<Vec<_>>()
-    });
-    let accent = ctx.state.with(|s| s.set.ac.clone());
-    let ac = accent.clone();
-    let me_handle = me.clone();
-    let me_number = user.num.clone();
-    let me_logout = me.clone();
-
-    view! {
-        <div class="in">
-            <div class="top">
-                <h1 class="tt big">"Настройки"</h1>
-            </div>
-            <label class="srch">
-                {icon("search", 19, false)}
-                <input placeholder="Поиск по настройкам" autocomplete="off"/>
-            </label>
-            <button class="card prow" on:click=move |_| ctx.page.set(3)>
-                <Ava name=me.clone() size=56/>
-                <div>
-                    <b><UserName name=me.clone() full=true/></b>
-                    <div class="mut2">"@"{me_handle.clone()}</div>
-                    {if !me_number.is_empty() {
-                        view! { <div class="mut2">"Номер: "{me_number.clone()}</div> }.into_any()
-                    } else {
-                        ().into_any()
-                    }}
-                </div>
-            </button>
-
-            <div class="cap">"ОФОРМЛЕНИЕ"</div>
-            <div class="card">
-                <div class="rw2"><label>"Цвет акцента"</label></div>
-                <div class="sw">
-                    {["#b98cff", "#a6dcff", "#6fe3a1", "#ffd166", "#ff6fa8", "#ff9f5a"]
-                        .into_iter()
-                        .map(|color| {
-                            let color_value = color.to_string();
-                            let is_on = ac == color;
-                            view! {
-                                <button
-                                    class:on=move || is_on
-                                    style=format!("background:{color}")
-                                    aria-label=color
-                                    on:click=move |_| {
-                                        ctx.state.update(|s| s.set.ac = color_value.clone());
-                                    }
-                                ></button>
-                            }
-                        })
-                        .collect_view()}
-                </div>
-                <div class="rw2">
-                    <label>"Сила стекла " <b>{move || ctx.state.with(|s| s.set.bl)}</b></label>
-                </div>
-                <input
-                    type="range"
-                    min="8"
-                    max="50"
-                    prop:value=move || ctx.state.with(|s| s.set.bl.to_string())
-                    on:input=move |ev| {
-                        if let Ok(value) = event_target_value(&ev).parse::<u32>() {
-                            ctx.state.update(|s| s.set.bl = value);
-                        }
-                    }
-                />
-                <div class="rw2">
-                    <label>"Размер текста " <b>{move || ctx.state.with(|s| s.set.fs)}</b></label>
-                </div>
-                <input
-                    type="range"
-                    min="13"
-                    max="19"
-                    style="margin-bottom:10px"
-                    prop:value=move || ctx.state.with(|s| s.set.fs.to_string())
-                    on:input=move |ev| {
-                        if let Ok(value) = event_target_value(&ev).parse::<u32>() {
-                            ctx.state.update(|s| s.set.fs = value);
-                        }
-                    }
-                />
-                <div class="rw2"><label>"Фон чата"</label></div>
-                <div class="chips" style="margin:0 0 12px">
-                    {["Точки", "Аврора", "Чистый"]
-                        .into_iter()
-                        .enumerate()
-                        .map(|(index, label)| {
-                            let index = index as u8;
-                            view! {
-                                <button
-                                    class="chip"
-                                    class:on=move || ctx.state.with(|s| s.set.bg) == index
-                                    on:click=move |_| ctx.state.update(|s| s.set.bg = index)
-                                >
-                                    {label}
-                                </button>
-                            }
-                        })
-                        .collect_view()}
-                </div>
-                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::EditProfile))>
-                    <i class="ri" style="--c:#ff6fa8">"Aa"</i>
-                    <span>"Шрифт ника"<small>"Меняется в редакторе профиля"</small></span>
-                </button>
-            </div>
-
-            <div class="cap">"КОНФИДЕНЦИАЛЬНОСТЬ"</div>
-            <div class="card">
-                <PrivacyRow key="wr" color="#0a84ff".to_string() icon_name="✉" title="Кто может мне писать".to_string() desc="Личные сообщения".to_string()/>
-                <PrivacyRow key="fw" color="#ff9f0a".to_string() icon_name="↪" title="Пересылка сообщений".to_string() desc="Можно ли пересылать мои сообщения".to_string()/>
-                <PrivacyRow key="ls" color="#30d158".to_string() icon_name="◔" title="Был(а) в сети".to_string() desc="Кто видит мой статус".to_string()/>
-                <PrivacyRow key="gr" color="#bf5af2".to_string() icon_name="👥" title="Приглашения в группы".to_string() desc="Кто может добавлять меня".to_string()/>
-                <button
-                    class="rw"
-                    on:click=move |_| show_toast(ctx, "Чёрный список пока пуст")
-                >
-                    <i class="ri" style="--c:#ff453a">"⛔"</i>
-                    <span>
-                        "Чёрный список"
-                        <small>
-                            {if user.blk.is_empty() {
-                                "Пусто".to_string()
-                            } else {
-                                format!("{} {}", user.blk.len(), plural(user.blk.len(), "пользователь", "пользователя", "пользователей"))
-                            }}
-                        </small>
-                    </span>
-                </button>
-            </div>
-
-            <div class="cap">"БЕЗОПАСНОСТЬ"</div>
-            <div class="card">
-                <button
-                    class="rw"
-                    on:click=move |_| show_toast(ctx, "Код-пароль появится в следующем обновлении")
-                >
-                    <i class="ri" style="--c:#5e5ce6">"🔒"</i>
-                    <span>
-                        "Код-пароль"
-                        <small>{if user.lock.is_empty() { "Выключен" } else { "Включён" }}</small>
-                    </span>
-                </button>
-                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::ChangeCode))>
-                    <i class="ri" style="--c:#34c759">"🔑"</i>
-                    <span>"Сменить код доступа"<small>"Пароль для входа в аккаунт"</small></span>
-                </button>
-                <SettingToggle key="alk" color="#0a84ff".to_string() icon_name="⏱" title="Блокировать при сворачивании".to_string() desc="Требовать код после выхода из приложения".to_string()/>
-                <SettingToggle key="shd" color="#8e8e93".to_string() icon_name="🙈" title="Скрывать экран при сворачивании".to_string() desc="Размытие в списке приложений".to_string()/>
-                <SettingToggle key="hpv" color="#ff9f0a".to_string() icon_name="👁" title="Скрывать текст в списке чатов".to_string() desc="Вместо превью — «Новое сообщение»".to_string()/>
-            </div>
-
-            <div class="cap">"ЧАТЫ"</div>
-            <div class="card">
-                <SettingToggle key="snd" color="#30d158".to_string() icon_name="🔔" title="Звуки".to_string() desc="Сигнал при отправке и входящих".to_string()/>
-                <SettingToggle key="vib" color="#5e5ce6".to_string() icon_name="📳" title="Вибрация".to_string() desc="Отклик на свайпы и ответы".to_string()/>
-                <SettingToggle key="fx" color="#ff375f".to_string() icon_name="✨" title="Эффекты стикеров".to_string() desc="Частицы и волны при отправке стикера".to_string()/>
-                <SettingToggle key="s3d" color="#bf5af2".to_string() icon_name="🧊" title="3D-вращение стикеров".to_string() desc="Стикеры качаются в объёме".to_string()/>
-                <SettingToggle key="cpt" color="#0a84ff".to_string() icon_name="📏" title="Компактные сообщения".to_string() desc="Меньше отступов в чатах".to_string()/>
-                <SettingToggle key="lite" color="#ff9f0a".to_string() icon_name="⚡" title="Лёгкий режим".to_string() desc="Без размытия и анимаций — максимум скорости".to_string()/>
-            </div>
-
-            <div class="cap">"ГРУППЫ, КАНАЛЫ И БОТЫ"</div>
-            <div class="card">
-                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::NewGroup("g".into())))>
-                    <i class="ri" style="--c:#0a84ff">"👥"</i>
-                    <span>"Новая группа"<small>"Общий чат с участниками"</small></span>
-                </button>
-                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::NewGroup("c".into())))>
-                    <i class="ri" style="--c:#ff9f0a">"📢"</i>
-                    <span>"Новый канал"<small>"Публикует только владелец"</small></span>
-                </button>
-                <button
-                    class="rw"
-                    on:click=move |_| {
-                        open_chat(ctx, &ROBOT);
-                    }
-                >
-                    <i class="ri" style="--c:#7dffea">"🤖"</i>
-                    <span>"Palagram Robots"<small>"Создать бота — /newbot"</small></span>
-                </button>
-                {owners_bots
-                    .into_iter()
-                    .map(|name| {
-                        let open_name = name.clone();
-                        view! {
-                            <button class="rw" on:click=move |_| open_chat(ctx, &open_name)>
-                                <i class="ri" style="--c:#64d2ff">"🤖"</i>
-                                <span>"@"{name.clone()}<small>"Мой бот"</small></span>
-                            </button>
-                        }
-                    })
-                    .collect_view()}
-                {my_groups
-                    .into_iter()
-                    .map(|(id, name, kind)| {
-                        let open_id = id.clone();
-                        let icon = if kind == "c" { "📢" } else { "👥" };
-                        view! {
-                            <button class="rw" on:click=move |_| open_chat(ctx, &open_id)>
-                                <i class="ri" style="--c:#8e8e93">{icon}</i>
-                                <span>{name}<small>{if kind == "c" { "Мой канал" } else { "Моя группа" }}</small></span>
-                            </button>
-                        }
-                    })
-                    .collect_view()}
-            </div>
-
-            <div class="cap">"PALAGRAM PREMIUM"</div>
-            <div class="card">
-                <button class="rw" on:click=move |_| show_toast(ctx, "Premium выдаёт разработчик")>
-                    <i class="ri" style="--c:#bf5af2">"★"</i>
-                    <span>
-                        "Premium"
-                        <small>
-                            {if user.prem {
-                                "Активен — стикеры Premium открыты".to_string()
-                            } else {
-                                "Не подключён — выдаёт разработчик".to_string()
-                            }}
-                        </small>
-                    </span>
-                </button>
-            </div>
-
-            <div class="cap">"ПОДАРКИ"</div>
-            <div class="card">
-                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::Gifts))>
-                    <i class="ri" style="--c:#ffd166">"🎁"</i>
-                    <span>
-                        "Мои подарки"
-                        <small>
-                            {move || {
-                                let count = ctx.state.with(|s| s.my_gifts.len());
-                                if count == 0 {
-                                    "Пока пусто — подарки выдаёт администратор".to_string()
-                                } else {
-                                    format!("{} {}", count, plural(count, "подарок", "подарка", "подарков"))
-                                }
-                            }}
-                        </small>
-                    </span>
-                </button>
-            </div>
-
-            <div class="cap">"АККАУНТ"</div>
-            <div class="card">
-                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::EditProfile))>
-                    <i class="ri" style="--c:#64d2ff">"✎"</i>
-                    <span>"Редактировать профиль"</span>
-                </button>
-                <button class="rw" on:click=move |_| ctx.modal.set(Some(Modal::ConfirmClearChats))>
-                    <i class="ri" style="--c:#8e8e93">"🗑"</i>
-                    <span>"Удалить мои переписки"</span>
-                </button>
-                <button
-                    class="rw"
-                    on:click=move |_| {
-                        copy_text(&ctx.state.with(|s| serde_json::to_string(s).unwrap_or_default()));
-                        show_toast(ctx, "Данные скопированы");
-                    }
-                >
-                    <i class="ri" style="--c:#34c759">"⧉"</i>
-                    <span>"Скопировать мои данные"</span>
-                </button>
-                <button
-                    class="rw"
-                    on:click=move |_| {
-                        let _ = &me_logout;
-                        crate::firebase::clear_login();
-                        storage::clear_profile();
-                        storage::save_me(None);
-                        ctx.me.set(None);
-                        ctx.page.set(1);
-                        ctx.open_chat.set(None);
-                    }
-                >
-                    <i class="ri" style="--c:#ff9f0a">"⎋"</i>
-                    <span>"Выйти"</span>
-                </button>
-                <button
-                    class="rw dg"
-                    on:click=move |_| ctx.modal.set(Some(Modal::ConfirmDeleteAccount))
-                >
-                    <i class="ri" style="--c:#ff453a">"✕"</i>
-                    <span>"Удалить аккаунт"</span>
-                </button>
-            </div>
-            <div style="height:28px"></div>
-        </div>
-    }
-}
-
 /* ------------------------------- modals ----------------------------- */
 
 #[component]
@@ -3338,6 +2547,10 @@ fn ModalHost() -> impl IntoView {
                                 Modal::ConfirmDeleteChat(name) => {
                                     view! { <ConfirmDeleteChatModal name=name/> }.into_any()
                                 }
+                                Modal::ConfirmClearMedia => {
+                                    view! { <ConfirmClearMediaModal/> }.into_any()
+                                }
+                                Modal::Blacklist => view! { <BlacklistModal/> }.into_any(),
                             })
                     }}
                 </div>
@@ -3960,9 +3173,18 @@ fn ChatMenuModal(name: String) -> impl IntoView {
                         class="rw dg"
                         on:click=move |_| {
                             let key = ctx.state.with(|s| s.chat_key(&me_for_clear, &chat));
+                            let ids = ctx
+                                .state
+                                .with(|s| {
+                                    s.msgs
+                                        .get(&key)
+                                        .map(|list| collect_media_ids(list.iter()))
+                                        .unwrap_or_default()
+                                });
                             ctx.state.update(|s| {
                                 s.msgs.remove(&key);
                             });
+                            delete_media_ids(ids);
                             show_toast(ctx, "История очищена");
                         }
                     >
@@ -4436,6 +3658,17 @@ fn ConfirmClearChatsModal() -> impl IntoView {
                     style="flex:1;background:#ff453a;color:#fff"
                     on:click=move |_| {
                         if let Some(me) = ctx.me.get_untracked() {
+                            let ids = ctx.state.with(|s| {
+                                collect_media_ids(
+                                    s.msgs
+                                        .iter()
+                                        .filter(|(key, _)| {
+                                            !key.starts_with('#')
+                                                && key.split('|').any(|part| part == me)
+                                        })
+                                        .flat_map(|(_, list)| list.iter()),
+                                )
+                            });
                             ctx.state.update(|s| {
                                 s.msgs.retain(|key, _| {
                                     key.starts_with('#') || !key.split('|').any(|part| part == me)
@@ -4443,6 +3676,7 @@ fn ConfirmClearChatsModal() -> impl IntoView {
                                 s.msgs.entry(dm_key(&me, &me)).or_default();
                             });
                             ctx.state.update(|s| ensure_user_chats(s, &me));
+                            delete_media_ids(ids);
                         }
                         ctx.modal.set(None);
                         show_toast(ctx, "Переписки удалены");
@@ -4477,6 +3711,14 @@ fn ConfirmDeleteAccountModal() -> impl IntoView {
                     style="flex:1;background:#ff453a;color:#fff"
                     on:click=move |_| {
                         if let Some(me) = ctx.me.get_untracked() {
+                            let ids = ctx.state.with(|s| {
+                                collect_media_ids(
+                                    s.msgs
+                                        .iter()
+                                        .filter(|(key, _)| key.split('|').any(|part| part == me))
+                                        .flat_map(|(_, list)| list.iter()),
+                                )
+                            });
                             ctx.state.update(|s| {
                                 s.users.remove(&me);
                                 s.feed.retain(|post| post.n != me);
@@ -4487,6 +3729,7 @@ fn ConfirmDeleteAccountModal() -> impl IntoView {
                                     group.own != me && !group.m.iter().any(|m| m == &me)
                                 });
                             });
+                            delete_media_ids(ids);
                             crate::firebase::clear_login();
                             storage::clear_profile();
                             storage::save_me(None);
@@ -4498,6 +3741,41 @@ fn ConfirmDeleteAccountModal() -> impl IntoView {
                     }
                 >
                     "Удалить аккаунт"
+                </button>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+fn ConfirmClearMediaModal() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    view! {
+        <div class="mp">
+            <ModalHead title="Очистить медиакэш"/>
+            <p class="mut2">
+                "Локальный кэш фотографий, видео, кружков, голосовых и файлов будет очищен. Вложения в сообщениях останутся, но при отсутствии исходников могут не открыться."
+            </p>
+            <div style="display:flex;gap:10px;margin-top:16px">
+                <button
+                    class="btn"
+                    style="flex:1;background:rgba(255,255,255,.1);color:var(--tx);box-shadow:none"
+                    on:click=move |_| ctx.modal.set(None)
+                >
+                    "Отмена"
+                </button>
+                <button
+                    class="btn"
+                    style="flex:1;background:#ff453a;color:#fff"
+                    on:click=move |_| {
+                        spawn_local(async move {
+                            crate::media::clear_all().await;
+                            show_toast(ctx, "Медиакэш очищен");
+                        });
+                        ctx.modal.set(None);
+                    }
+                >
+                    "Очистить"
                 </button>
             </div>
         </div>
@@ -4528,9 +3806,18 @@ fn ConfirmDeleteChatModal(name: String) -> impl IntoView {
                     on:click=move |_| {
                         if let Some(me) = ctx.me.get_untracked() {
                             let key = ctx.state.with(|s| s.chat_key(&me, &name));
+                            let ids = ctx
+                                .state
+                                .with(|s| {
+                                    s.msgs
+                                        .get(&key)
+                                        .map(|list| collect_media_ids(list.iter()))
+                                        .unwrap_or_default()
+                                });
                             ctx.state.update(|s| {
                                 s.msgs.remove(&key);
                             });
+                            delete_media_ids(ids);
                             if ctx.open_chat.get_untracked().as_deref() == Some(name.as_str()) {
                                 ctx.open_chat.set(None);
                             }

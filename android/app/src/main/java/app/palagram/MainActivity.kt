@@ -1,13 +1,16 @@
 package app.palagram
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.graphics.Color
 import android.net.Uri
 import android.os.Bundle
 import android.util.Log
 import android.webkit.ConsoleMessage
+import android.webkit.PermissionRequest
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
@@ -20,6 +23,7 @@ import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.swiperefreshlayout.widget.SwipeRefreshLayout
 import androidx.webkit.WebViewAssetLoader
 import java.io.IOException
@@ -29,6 +33,7 @@ class MainActivity : AppCompatActivity() {
     private lateinit var swipe: SwipeRefreshLayout
     private lateinit var ota: OtaUpdater
     private var fileCallback: ValueCallback<Array<Uri>>? = null
+    private var pendingWebPermission: PermissionRequest? = null
 
     private val assetLoader by lazy {
         WebViewAssetLoader.Builder()
@@ -56,6 +61,41 @@ class MainActivity : AppCompatActivity() {
             emptyArray()
         }
         callback.onReceiveValue(uris)
+    }
+
+    private val mediaPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) {
+        val request = pendingWebPermission
+        pendingWebPermission = null
+        if (request == null) return@registerForActivityResult
+        val wantsVideo = request.resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+        val wantsAudio = request.resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+        val videoAllowed = !wantsVideo || ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.CAMERA
+        ) == PackageManager.PERMISSION_GRANTED
+        val audioAllowed = !wantsAudio || ContextCompat.checkSelfPermission(
+            this,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (videoAllowed && audioAllowed) {
+            grantWebMedia(request, wantsVideo, wantsAudio)
+        } else {
+            request.deny()
+        }
+    }
+
+    private fun grantWebMedia(
+        request: PermissionRequest,
+        wantsVideo: Boolean,
+        wantsAudio: Boolean
+    ) {
+        val allowed = request.resources.filter { resource ->
+            (resource == PermissionRequest.RESOURCE_VIDEO_CAPTURE && wantsVideo) ||
+                (resource == PermissionRequest.RESOURCE_AUDIO_CAPTURE && wantsAudio)
+        }.toTypedArray()
+        if (allowed.isEmpty()) request.deny() else request.grant(allowed)
     }
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -139,6 +179,50 @@ class MainActivity : AppCompatActivity() {
                     "${message.message()} (${message.sourceId()}:${message.lineNumber()})"
                 )
                 return true
+            }
+
+            override fun onPermissionRequest(request: PermissionRequest?) {
+                if (request == null) return
+                val resources = request.resources
+                val wantsVideo = resources.contains(PermissionRequest.RESOURCE_VIDEO_CAPTURE)
+                val wantsAudio = resources.contains(PermissionRequest.RESOURCE_AUDIO_CAPTURE)
+                if (!wantsVideo && !wantsAudio) {
+                    request.deny()
+                    return
+                }
+                val missing = mutableListOf<String>()
+                if (
+                    wantsVideo &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.CAMERA) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    missing.add(Manifest.permission.CAMERA)
+                }
+                if (
+                    wantsAudio &&
+                    ContextCompat.checkSelfPermission(this@MainActivity, Manifest.permission.RECORD_AUDIO) !=
+                    PackageManager.PERMISSION_GRANTED
+                ) {
+                    missing.add(Manifest.permission.RECORD_AUDIO)
+                }
+                if (missing.isEmpty()) {
+                    grantWebMedia(request, wantsVideo, wantsAudio)
+                    return
+                }
+                pendingWebPermission?.deny()
+                pendingWebPermission = request
+                try {
+                    mediaPermissionLauncher.launch(missing.toTypedArray())
+                } catch (error: Exception) {
+                    pendingWebPermission = null
+                    request.deny()
+                }
+            }
+
+            override fun onPermissionRequestCanceled(request: PermissionRequest?) {
+                if (pendingWebPermission === request) {
+                    pendingWebPermission = null
+                }
             }
 
             override fun onShowFileChooser(

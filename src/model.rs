@@ -134,6 +134,91 @@ impl Default for Group {
     }
 }
 
+/// Вложение сообщения. Сами данные лежат в IndexedDB под ключом `id`,
+/// а в сообщении хранится только короткая ссылка и метаданные.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct Media {
+    /// photo, video, circle, voice или file.
+    pub k: String,
+    pub id: String,
+    /// Имя файла.
+    pub n: String,
+    /// MIME-тип.
+    pub m: String,
+    /// Размер в байтах.
+    pub sz: u64,
+    /// Длительность в секундах (для видео, кружков и голосовых).
+    pub d: f64,
+    pub w: u32,
+    pub h: u32,
+}
+
+impl Media {
+    pub fn reply_label(&self) -> String {
+        match self.k.as_str() {
+            "photo" => "Фото".into(),
+            "video" => "Видео".into(),
+            "circle" => "Видеосообщение".into(),
+            "voice" => "Голосовое сообщение".into(),
+            "file" => {
+                if self.n.trim().is_empty() {
+                    "Файл".into()
+                } else {
+                    format!("Файл · {}", self.n)
+                }
+            }
+            _ => "Вложение".into(),
+        }
+    }
+
+    pub fn size_label(&self) -> String {
+        format_bytes(self.sz)
+    }
+
+    pub fn ext(&self) -> String {
+        if self.n.contains('.') {
+            let ext: String = self
+                .n
+                .rsplit('.')
+                .next()
+                .unwrap_or("")
+                .chars()
+                .filter(|c| c.is_ascii_alphanumeric())
+                .take(5)
+                .collect();
+            if !ext.is_empty() {
+                return ext.to_uppercase();
+            }
+        }
+        match self.m.as_str() {
+            "application/pdf" => "PDF".into(),
+            "application/zip" => "ZIP".into(),
+            _ if self.m.starts_with("text/") => "TXT".into(),
+            _ => "FILE".into(),
+        }
+    }
+}
+
+pub fn format_duration(seconds: f64) -> String {
+    let total = if seconds.is_finite() {
+        seconds.max(0.0).round() as u64
+    } else {
+        0
+    };
+    format!("{}:{:02}", total / 60, total % 60)
+}
+
+pub fn format_bytes(bytes: u64) -> String {
+    if bytes < 1024 {
+        format!("{bytes} Б")
+    } else if bytes < 1024 * 1024 {
+        format!("{:.1} КБ", bytes as f64 / 1024.0)
+    } else {
+        format!("{:.1} МБ", bytes as f64 / (1024.0 * 1024.0))
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Msg {
@@ -149,6 +234,8 @@ pub struct Msg {
     pub rp: Option<u64>,
     pub fw: Option<String>,
     pub ed: bool,
+    /// Вложение (фото, видео, кружок, голосовое или файл).
+    pub media: Option<Media>,
 }
 
 impl Default for Msg {
@@ -166,6 +253,7 @@ impl Default for Msg {
             rp: None,
             fw: None,
             ed: false,
+            media: None,
         }
     }
 }
@@ -625,4 +713,179 @@ pub fn plural(n: usize, one: &'static str, few: &'static str, many: &'static str
         many
     };
     format!("{n} {word}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn duration_is_clamped_and_padded() {
+        assert_eq!(format_duration(0.0), "0:00");
+        assert_eq!(format_duration(-3.0), "0:00");
+        assert_eq!(format_duration(f64::NAN), "0:00");
+        assert_eq!(format_duration(f64::INFINITY), "0:00");
+        assert_eq!(format_duration(9.4), "0:09");
+        assert_eq!(format_duration(59.6), "1:00");
+        assert_eq!(format_duration(125.0), "2:05");
+        assert_eq!(format_duration(3600.0), "60:00");
+    }
+
+    #[test]
+    fn bytes_use_russian_units() {
+        assert_eq!(format_bytes(0), "0 Б");
+        assert_eq!(format_bytes(1023), "1023 Б");
+        assert_eq!(format_bytes(1024), "1.0 КБ");
+        assert_eq!(format_bytes(1536), "1.5 КБ");
+        assert_eq!(format_bytes(1024 * 1024), "1.0 МБ");
+        assert_eq!(format_bytes(25 * 1024 * 1024), "25.0 МБ");
+    }
+
+    #[test]
+    fn dm_key_ignores_argument_order() {
+        assert_eq!(dm_key("b", "a"), dm_key("a", "b"));
+        assert_eq!(dm_key("a", "b"), "a|b");
+        assert_ne!(dm_key("a", "b"), dm_key("a", "c"));
+    }
+
+    #[test]
+    fn group_key_is_prefixed() {
+        assert_eq!(group_key("42"), "#42");
+    }
+
+    #[test]
+    fn hue_is_stable_and_bounded() {
+        assert_eq!(hue("хирос клод >_<"), hue("хирос клод >_<"));
+        assert_ne!(hue("alice"), hue("bob"));
+        for name in ["", "a", "ник", "очень длинное имя пользователя"] {
+            assert!(hue(name) < 300);
+        }
+    }
+
+    #[test]
+    fn code_hash_is_stable_and_salted() {
+        let base = code_hash("nick", "1234");
+        assert_eq!(base, code_hash("nick", "1234"));
+        assert_ne!(base, code_hash("nick", "4321"));
+        assert_ne!(base, code_hash("other", "1234"));
+        assert!(base.chars().all(|c| c.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn pid_is_nine_digits_and_stable() {
+        let value = pid("root");
+        assert_eq!(value, pid("root"));
+        assert_eq!(value.len(), 9);
+        assert!(value.chars().all(|c| c.is_ascii_digit()));
+        assert_ne!(value, pid("admin"));
+    }
+
+    #[test]
+    fn ranks_have_names_and_colors() {
+        assert_eq!(rank_name(0), "");
+        assert_eq!(rank_name(1), "Новичок");
+        assert_eq!(rank_name(10), "Бог");
+        assert_eq!(rank_name(255), "Бог");
+        assert_eq!(rank_color(0), rank_color(1));
+        assert_ne!(rank_color(1), rank_color(10));
+        for rank in 0..=10u8 {
+            assert!(rank_color(rank).starts_with('#'));
+        }
+    }
+
+    #[test]
+    fn plural_follows_russian_rules() {
+        let word = |n| plural(n, "сообщение", "сообщения", "сообщений");
+        assert_eq!(word(0), "0 сообщений");
+        assert_eq!(word(1), "1 сообщение");
+        assert_eq!(word(2), "2 сообщения");
+        assert_eq!(word(4), "4 сообщения");
+        assert_eq!(word(5), "5 сообщений");
+        assert_eq!(word(11), "11 сообщений");
+        assert_eq!(word(14), "14 сообщений");
+        assert_eq!(word(21), "21 сообщение");
+        assert_eq!(word(22), "22 сообщения");
+        assert_eq!(word(25), "25 сообщений");
+        assert_eq!(word(111), "111 сообщений");
+    }
+
+    #[test]
+    fn media_reply_labels_cover_all_kinds() {
+        let media = |k: &str, n: &str| Media {
+            k: k.into(),
+            n: n.into(),
+            ..Media::default()
+        };
+        assert_eq!(media("photo", "a.jpg").reply_label(), "Фото");
+        assert_eq!(media("video", "a.mp4").reply_label(), "Видео");
+        assert_eq!(media("circle", "").reply_label(), "Видеосообщение");
+        assert_eq!(media("voice", "").reply_label(), "Голосовое сообщение");
+        assert_eq!(media("file", "report.pdf").reply_label(), "Файл · report.pdf");
+        assert_eq!(media("file", "  ").reply_label(), "Файл");
+        assert_eq!(media("sticker", "").reply_label(), "Вложение");
+    }
+
+    #[test]
+    fn media_ext_prefers_file_name_then_mime() {
+        let media = |n: &str, m: &str| Media {
+            n: n.into(),
+            m: m.into(),
+            ..Media::default()
+        };
+        assert_eq!(media("clip.MP4", "").ext(), "MP4");
+        assert_eq!(media("archive.tar.gz", "").ext(), "GZ");
+        assert_eq!(media("", "application/pdf").ext(), "PDF");
+        assert_eq!(media("", "application/zip").ext(), "ZIP");
+        assert_eq!(media("", "text/plain").ext(), "TXT");
+        assert_eq!(media("", "application/octet-stream").ext(), "FILE");
+        assert_eq!(media("no-extension", "image/png").ext(), "FILE");
+        assert_eq!(media("weird.??", "").ext(), "FILE");
+    }
+
+    #[test]
+    fn media_size_label_uses_bytes_helper() {
+        let media = Media {
+            sz: 2048,
+            ..Media::default()
+        };
+        assert_eq!(media.size_label(), "2.0 КБ");
+    }
+
+    #[test]
+    fn media_and_msg_deserialize_with_defaults() {
+        let media: Media = serde_json::from_str(r#"{"k":"photo","id":"m1"}"#).unwrap();
+        assert_eq!(media.k, "photo");
+        assert_eq!(media.id, "m1");
+        assert_eq!(media.sz, 0);
+        assert!(media.n.is_empty());
+
+        let msg: Msg = serde_json::from_str(r#"{"id":7,"t":"привет"}"#).unwrap();
+        assert_eq!(msg.id, 7);
+        assert_eq!(msg.t, "привет");
+        assert!(msg.media.is_none());
+        assert!(msg.rp.is_none());
+
+        let with_media: Msg =
+            serde_json::from_str(r#"{"id":8,"media":{"k":"voice","id":"v1","d":12.5}}"#).unwrap();
+        let attached = with_media.media.unwrap();
+        assert_eq!(attached.k, "voice");
+        assert_eq!(attached.d, 12.5);
+    }
+
+    #[test]
+    fn media_round_trips_through_json() {
+        let media = Media {
+            k: "file".into(),
+            id: "abc".into(),
+            n: "документ.pdf".into(),
+            m: "application/pdf".into(),
+            sz: 4096,
+            d: 0.0,
+            w: 0,
+            h: 0,
+        };
+        let json = serde_json::to_string(&media).unwrap();
+        let back: Media = serde_json::from_str(&json).unwrap();
+        assert_eq!(back, media);
+    }
 }
