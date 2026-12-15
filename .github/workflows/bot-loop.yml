@@ -1,0 +1,51 @@
+name: Palagram Bot Loop
+
+# Telegram не может достучаться до вебхука на этом хостинге
+# (Connection timed out), поэтому бот работает через getUpdates.
+# Один запуск держит long-poll почти 6 часов и в конце запускает
+# следующий — так опрос идёт непрерывно. Раз в час добавляется
+# контрольный запуск на случай обрыва цепочки.
+on:
+  schedule:
+    - cron: "17 * * * *"
+  workflow_dispatch:
+    inputs:
+      minutes:
+        description: "Сколько минут опрашивать (по умолчанию 345)"
+        required: false
+        default: "345"
+
+permissions:
+  actions: write
+  contents: read
+
+concurrency:
+  group: palagram-bot-loop
+  cancel-in-progress: true
+
+jobs:
+  loop:
+    runs-on: ubuntu-latest
+    timeout-minutes: 355
+    steps:
+      - name: Long-poll Telegram
+        env:
+          API: "https://gramcord.online/palagram/api.php?a=loop"
+          MINUTES: ${{ github.event.inputs.minutes || '345' }}
+        run: |
+          end=$((SECONDS + MINUTES * 60))
+          while [ $SECONDS -lt $end ]; do
+            curl -fsS --max-time 70 "$API" >/dev/null 2>&1 || true
+            sleep 3
+          done
+
+      - name: Start next run
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          curl -fsS --max-time 30 -X POST \
+            -H "Authorization: Bearer $GH_TOKEN" \
+            -H "Accept: application/vnd.github+json" \
+            "https://api.github.com/repos/${{ github.repository }}/actions/workflows/bot-loop.yml/dispatches" \
+            -d '{"ref":"main"}'
