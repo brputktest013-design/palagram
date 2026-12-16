@@ -2782,6 +2782,91 @@ button.rp span {
     color: var(--tx);
 }
 
+.gft-card-btn {
+    width: 100%;
+    color: var(--tx);
+    font: inherit;
+    cursor: pointer;
+    transition: transform .15s ease, border-color .2s ease;
+}
+
+.gft-card-btn:active {
+    transform: scale(.96);
+}
+
+.gft-card small.gft-up {
+    color: var(--ac);
+    font-weight: 600;
+}
+
+.gft-art {
+    position: relative;
+}
+
+.gft-lottie {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    place-items: center;
+    pointer-events: none;
+}
+
+.gft-lottie svg {
+    width: 100%;
+    height: 100%;
+}
+
+.gft-stage .gft-lottie {
+    inset: 9%;
+}
+
+.gft-art:has(.gft-lottie svg) > img,
+.gft-art:has(.gft-lottie svg) > span {
+    opacity: 0;
+}
+
+.gft-owned-line {
+    text-align: center;
+    color: var(--mut);
+    font-size: 12px;
+}
+
+.gft-upgrade {
+    display: grid;
+    gap: 8px;
+    padding-top: 11px;
+    border-top: 1px solid rgba(255, 255, 255, .08);
+}
+
+.gft-upgrade-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.gft-upgrade-head b {
+    font-size: 14px;
+}
+
+.gft-upgrade-head span {
+    color: var(--mut);
+    font-size: 11px;
+}
+
+.gft-upgrade-current {
+    color: var(--mut);
+    font-size: 12px;
+    text-transform: capitalize;
+}
+
+.gft-mbtn.up,
+.gft-mcard.owned .gft-mbtn.up {
+    background: color-mix(in srgb, var(--ac) 34%, rgba(255, 255, 255, .05));
+    border-color: color-mix(in srgb, var(--ac) 55%, transparent);
+    color: #fff;
+}
+
 .gft-error {
     padding: 9px 11px;
     border-radius: 12px;

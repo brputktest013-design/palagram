@@ -303,6 +303,20 @@ pub struct Gift {
     pub q: i64,
     /// Сколько экземпляров тиража осталось.
     pub left: i64,
+    /// Улучшенные модели Telegram-подарка из `models/<tg>/`.
+    /// Может отсутствовать в старых записях — тогда список берётся из
+    /// встроенного каталога приложения.
+    pub u: Vec<String>,
+    /// Цена улучшения в граммах. 0 — использовать цену подарка.
+    pub up_p: i64,
+    /// Категория подарка из админки, например `tg`.
+    pub cat: String,
+    /// short_name встроенного Telegram-подарка.
+    pub tg: String,
+    /// Базовая TGS-модель.
+    pub base: String,
+    /// Папка улучшенных моделей, например `models/scared_cat/`.
+    pub up: String,
 }
 
 impl Gift {
@@ -324,6 +338,15 @@ impl Gift {
     /// Можно ли купить подарок сейчас (без учёта баланса и владения).
     pub fn in_stock(&self) -> bool {
         !self.limited() || self.left_count() > 0
+    }
+
+    /// Цена одного улучшения в граммах.
+    pub fn upgrade_price(&self) -> u64 {
+        if self.up_p > 0 {
+            self.up_p as u64
+        } else {
+            self.price()
+        }
     }
 }
 

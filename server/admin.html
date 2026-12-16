@@ -832,6 +832,7 @@ textarea.fld{resize:vertical;min-height:92px}
       tg: g.id,
       base: tgBasePath(g),
       up: 'models/' + g.id + '/',
+      u: Array.isArray(g.u) ? g.u : [],
       uc: (g.u || []).length,
       q,
       left: rem,

@@ -1926,6 +1926,42 @@ if ($a === 'profile') {
   out(['ok' => true, 'account' => public_acc($updated)]);
 }
 
+/** Список улучшенных моделей из встроенного каталога admin.html. */
+function tg_variant_list(string $tg): array {
+  static $catalog = null;
+  if ($catalog === null) {
+    $catalog = [];
+    $html = @file_get_contents(__DIR__ . '/admin.html');
+    if (is_string($html) && $html !== '') {
+      $start = strpos($html, 'const TG_GIFTS = ');
+      $end = strpos($html, 'const TG_BY_ID', $start === false ? 0 : $start);
+      if ($start !== false && $end !== false && $end > $start) {
+        $raw = substr($html, $start + strlen('const TG_GIFTS = '), $end - $start - strlen('const TG_GIFTS = '));
+        $raw = rtrim(trim($raw), ';');
+        $items = json_decode($raw, true);
+        if (is_array($items)) {
+          foreach ($items as $item) {
+            if (!is_array($item)) continue;
+            $id = (string)($item['id'] ?? '');
+            if ($id === '') continue;
+            $variants = is_array($item['u'] ?? null) ? $item['u'] : [];
+            $catalog[$id] = array_values(array_filter($variants, 'is_string'));
+          }
+        }
+      }
+    }
+  }
+  return $catalog[$tg] ?? [];
+}
+
+function tg_pretty_variant(string $variant): string {
+  $text = trim((string)preg_replace('/\s+/', ' ', str_replace(['_', '-'], ' ', $variant)));
+  if (function_exists('mb_convert_case')) {
+    return mb_convert_case($text, MB_CASE_TITLE, 'UTF-8');
+  }
+  return ucwords($text);
+}
+
 if ($a === 'gift_buy') {
   $acc = profile_account((string)($in['session'] ?? ''));
   if (!$acc) fail('auth');
@@ -2028,6 +2064,105 @@ if ($a === 'gift_buy') {
       'left' => (int)($gift['left'] ?? $left),
       'q' => $q,
       'p' => $price,
+    ],
+    'currency' => $CURRENCY,
+  ]);
+}
+
+if ($a === 'gift_upgrade') {
+  $acc = profile_account((string)($in['session'] ?? ''));
+  if (!$acc) fail('auth');
+  if (!empty($acc['blocked'])) fail('blocked');
+  if (!empty($acc['deleted'])) fail('deleted');
+  if ($DATABASE === '') fail('off');
+  $gid = trim((string)($in['gift'] ?? ($in['id'] ?? '')));
+  if ($gid === '' || strlen($gid) > 80 || !preg_match('/^[A-Za-z0-9_-]+$/', $gid)) fail('gift');
+  $num = (string)($acc['num'] ?? '');
+  if ($num === '') fail('auth');
+
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('auth'); }
+  $current = $all[$num];
+  if (!empty($current['blocked'])) { unlock($h); fail('blocked'); }
+  if (!empty($current['deleted'])) { unlock($h); fail('deleted'); }
+  $nick = strtolower(trim((string)($current['nick'] ?? '')));
+  if ($nick === '') { unlock($h); fail('auth'); }
+
+  [$giftOk, $gift] = fb_request('GET', 'gifts/' . $gid);
+  if (!$giftOk) { unlock($h); fail('buy'); }
+  if (!is_array($gift)) { unlock($h); fail('gift'); }
+  $tg = (string)($gift['tg'] ?? '');
+  if ((string)($gift['cat'] ?? '') !== 'tg' || $tg === '') { unlock($h); fail('no_upgrades'); }
+  $variants = [];
+  if (is_array($gift['u'] ?? null)) {
+    $variants = array_values(array_filter($gift['u'], 'is_string'));
+  }
+  if (!$variants) $variants = tg_variant_list($tg);
+  if (!$variants) { unlock($h); fail('no_upgrades'); }
+
+  $claimPath = 'gift_claims/' . $nick . '/' . $gid;
+  [$claimOk, $existing] = fb_request('GET', $claimPath);
+  if (!$claimOk) { unlock($h); fail('buy'); }
+  if (!is_array($existing)) { unlock($h); fail('not_owned'); }
+
+  $level = max(0, (int)($existing['un'] ?? 0)) + 1;
+  $variant = (string)$variants[($level - 1) % count($variants)];
+  $price = isset($gift['up_p']) && is_numeric($gift['up_p'])
+    ? max(0, (int)$gift['up_p'])
+    : max(0, (int)($gift['p'] ?? 0));
+  $balance = max(0, (int)($current['bal'] ?? 0));
+  if ($balance < $price) {
+    unlock($h);
+    fail('no_money', ['balance' => $balance, 'price' => $price]);
+  }
+
+  $prefix = trim((string)($gift['up'] ?? ''));
+  if ($prefix === '') $prefix = 'models/' . $tg . '/';
+  if (!str_ends_with($prefix, '/')) $prefix .= '/';
+  $updatedClaim = $existing;
+  $updatedClaim['tg'] = $tg;
+  $updatedClaim['m'] = $variant;
+  $updatedClaim['tgs'] = $prefix . $variant . '.tgs';
+  $updatedClaim['up'] = 1;
+  $updatedClaim['un'] = $level;
+  $updatedClaim['n'] = (string)($gift['n'] ?? ($existing['n'] ?? $gid))
+    . ' · ' . tg_pretty_variant($variant);
+  $updatedClaim['ts'] = (int)round(microtime(true) * 1000);
+
+  $updated = $current;
+  $updated['bal'] = $balance - $price;
+  $all[$num] = $updated;
+  save_accounts($all);
+
+  $restoreBalance = static function () use ($num, $balance): void {
+    $fresh = accounts();
+    if (isset($fresh[$num])) {
+      $fresh[$num]['bal'] = $balance;
+      save_accounts($fresh);
+    }
+  };
+
+  [$putOk, ] = fb_request('PUT', $claimPath, $updatedClaim);
+  if (!$putOk) {
+    $restoreBalance();
+    unlock($h);
+    fail('buy');
+  }
+  unlock($h);
+
+  fb_sync_account($updated);
+  ev('gift', $num, 'улучшил подарок «' . (string)$updatedClaim['n'] . '»'
+    . ($price > 0 ? ' за ' . fmt_grams($price) : ' бесплатно'));
+  out([
+    'ok' => true,
+    'account' => public_acc($updated),
+    'claim' => $updatedClaim,
+    'gift' => [
+      'id' => $gid,
+      'p' => max(0, (int)($gift['p'] ?? 0)),
+      'up_p' => $price,
+      'variants' => count($variants),
     ],
     'currency' => $CURRENCY,
   ]);

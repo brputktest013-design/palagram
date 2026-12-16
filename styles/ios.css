@@ -1445,7 +1445,6 @@ html.ios .gft-wallet {
 
 html.ios .gft-wallet-ic,
 html.ios .gft-back,
-html.ios .gft-badge,
 html.ios .gft-stock,
 html.ios .gft-mbtn,
 html.ios .gft-btn-ghost {
@@ -1477,6 +1476,11 @@ html.ios .gft-mcard.sold .gft-mbtn {
     color: rgba(235, 235, 245, 0.6);
 }
 
+html.ios .gft-mcard.owned .gft-mbtn.up {
+    background: var(--ac);
+    color: #fff;
+}
+
 html.ios .gft-stage,
 html.ios .gft-stat,
 html.ios .gft-buycard {
@@ -1488,10 +1492,13 @@ html.ios .gft-stage .gft-art {
     box-shadow: none;
 }
 
-html.ios .gft-badge.on,
 html.ios .gft-wallet-ic {
     background: var(--ac);
     color: #fff;
+}
+
+html.ios .gft-upgrade {
+    border-top-color: rgba(120, 120, 128, 0.28);
 }
 
 html.ios .gft-back,
@@ -1504,13 +1511,6 @@ html.ios .gft-confirm {
     background: rgba(0, 0, 0, 0.22);
     border: 0;
     border-radius: 12px;
-}
-
-html.ios .gft-owned-banner {
-    border: 0;
-    border-radius: 12px;
-    background: rgba(52, 199, 89, 0.16);
-    color: #30d158;
 }
 
 html.ios .gft-error {

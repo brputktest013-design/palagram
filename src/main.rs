@@ -1,5 +1,6 @@
 mod app;
 mod firebase;
+mod gift_catalog;
 mod icons;
 mod media;
 mod model;
