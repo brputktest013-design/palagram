@@ -868,33 +868,78 @@ fn GiftClaimLottie(tgs: String, img: String, e: String, class: String) -> impl I
         let Ok(load) = load.dyn_into::<js_sys::Function>() else {
             return;
         };
-        let params = js_sys::Object::new();
-        let _ = js_sys::Reflect::set(
-            &params,
-            &JsValue::from_str("container"),
-            container.as_ref(),
-        );
-        let _ = js_sys::Reflect::set(
-            &params,
-            &JsValue::from_str("renderer"),
-            &JsValue::from_str("svg"),
-        );
-        let _ = js_sys::Reflect::set(
-            &params,
-            &JsValue::from_str("loop"),
-            &JsValue::from_bool(true),
-        );
-        let _ = js_sys::Reflect::set(
-            &params,
-            &JsValue::from_str("autoplay"),
-            &JsValue::from_bool(true),
-        );
-        let _ = js_sys::Reflect::set(
-            &params,
-            &JsValue::from_str("path"),
-            &JsValue::from_str(&gift_model_url(&tgs)),
-        );
-        let _ = load.call1(&lottie, &params);
+        let url = gift_model_url(&tgs);
+        let lottie = lottie.clone();
+        let load = load.clone();
+        spawn_local(async move {
+            let Ok(response) = Request::get(&url).send().await else {
+                return;
+            };
+            let Ok(bytes) = response.binary().await else {
+                return;
+            };
+            // TGS — это gzip-нутый Lottie JSON. CDN отдаёт его без
+            // Content-Encoding, поэтому распаковываем вручную.
+            let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
+                let mut out = Vec::new();
+                let decoder = flate2::read::GzDecoder::new(&bytes[..]);
+                if std::io::Read::read_to_end(&mut { decoder }, &mut out).is_err() {
+                    return;
+                }
+                out
+            } else {
+                bytes
+            };
+            let Ok(text) = String::from_utf8(bytes) else {
+                return;
+            };
+            let Ok(data) = js_sys::JSON::parse(&text) else {
+                return;
+            };
+            if container.class_list().contains("gft-lottie-ready") {
+                return;
+            }
+            let _ = container.class_list().add_1("gft-lottie-ready");
+            container.set_inner_html("");
+            let params = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(
+                &params,
+                &JsValue::from_str("container"),
+                container.as_ref(),
+            );
+            let _ = js_sys::Reflect::set(
+                &params,
+                &JsValue::from_str("renderer"),
+                &JsValue::from_str("svg"),
+            );
+            let _ = js_sys::Reflect::set(
+                &params,
+                &JsValue::from_str("loop"),
+                &JsValue::from_bool(true),
+            );
+            let _ = js_sys::Reflect::set(
+                &params,
+                &JsValue::from_str("autoplay"),
+                &JsValue::from_bool(true),
+            );
+            let _ = js_sys::Reflect::set(
+                &params,
+                &JsValue::from_str("animationData"),
+                &data,
+            );
+            let settings = js_sys::Object::new();
+            let _ = js_sys::Reflect::set(
+                &settings,
+                &JsValue::from_str("preserveAspectRatio"),
+                &JsValue::from_str("xMidYMid meet"),
+            );
+            let _ = js_sys::Reflect::set(
+                &params,
+                &JsValue::from_str("rendererSettings"),
+                &settings,
+            );
+            let _ = load.call1(&lottie, &params);
+        });
     });
     let fallback = if img.trim().is_empty() {
         let emoji = if e.trim().is_empty() {
