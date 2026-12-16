@@ -4,6 +4,8 @@ use leptos::task::spawn_local;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlDivElement;
@@ -41,6 +43,29 @@ struct Ctx {
     modal: RwSignal<Option<Modal>>,
     toast: RwSignal<Option<String>>,
     viewer: RwSignal<Option<Media>>,
+    upgrade: RwSignal<Option<UpgradeAnim>>,
+    upgrade_skip: RwSignal<bool>,
+}
+
+/// Состояние Telegram-анимации улучшения подарка.
+#[derive(Clone, PartialEq)]
+struct UpgradeSpinState {
+    gift_id: String,
+    tg: String,
+    gift_name: String,
+    variants: Vec<String>,
+}
+
+#[derive(Clone, PartialEq)]
+struct UpgradeDoneState {
+    claim: GiftClaim,
+    spin: UpgradeSpinState,
+}
+
+#[derive(Clone, PartialEq)]
+enum UpgradeAnim {
+    Spinning(UpgradeSpinState),
+    Done(UpgradeDoneState),
 }
 
 #[derive(Clone, PartialEq)]
@@ -723,6 +748,7 @@ fn gift_upgrade_error_text(value: &Value) -> String {
         "deleted" => "Аккаунт удалён. Улучшение недоступно.".into(),
         "not_owned" => "Сначала купите этот подарок.".into(),
         "no_upgrades" => "У этого подарка пока нет улучшений.".into(),
+        "already_upgraded" => "Этот подарок уже улучшен. Улучшить его можно только один раз.".into(),
         "no_money" => {
             let balance = value.get("balance").and_then(Value::as_u64).unwrap_or(0);
             let price = value.get("price").and_then(Value::as_u64).unwrap_or(0);
@@ -801,19 +827,302 @@ fn gift_variants(gift: &Gift) -> Vec<String> {
     }
 }
 
-fn gift_art(img: &str, emoji: &str, class: &str) -> AnyView {
-    let class = class.to_string();
+/// Палитры и мотивы фона в духе подарочных карточек Telegram.
+const GIFT_THEMES: [(&str, &str, &str, &str); 12] = [
+    ("#5b21b6", "#be185d", "#fbbf24", "gft-dots"),
+    ("#0e7490", "#1d4ed8", "#22d3ee", "gft-grid"),
+    ("#065f46", "#0f766e", "#a3e635", "gft-waves"),
+    ("#9a3412", "#b91c1c", "#f59e0b", "gft-stripes"),
+    ("#312e81", "#7e22ce", "#c084fc", "gft-spark"),
+    ("#164e63", "#0f172a", "#38bdf8", "gft-dots"),
+    ("#831843", "#be123c", "#fb7185", "gft-spark"),
+    ("#3f3f46", "#18181b", "#a1a1aa", "gft-grid"),
+    ("#713f12", "#a16207", "#facc15", "gft-waves"),
+    ("#134e4a", "#0d9488", "#5eead4", "gft-dots"),
+    ("#1e3a8a", "#2563eb", "#93c5fd", "gft-stripes"),
+    ("#4c1d95", "#2563eb", "#f472b6", "gft-grid"),
+];
+
+fn gift_theme(id: &str) -> (&'static str, &'static str, &'static str, &'static str) {
+    let mut hash = 2166136261u32;
+    for byte in id.bytes() {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+    GIFT_THEMES[(hash as usize) % GIFT_THEMES.len()]
+}
+
+fn gift_theme_style(id: &str, level: i64) -> String {
+    gift_theme_style_for(id, level, "")
+}
+
+fn gift_theme_style_for(id: &str, level: i64, variant: &str) -> String {
+    let (c1, c2, c3, _) = gift_theme(id);
+    let mut style = format!("--g1:{c1};--g2:{c2};--g3:{c3};");
+    if let Some(path) = crate::gift_bg::background_for_variant(id, variant, level) {
+        style.push_str(&format!("--gft-bg:url('./{path}');"));
+    }
+    style
+}
+
+fn gift_theme_class(id: &str, level: i64) -> String {
+    gift_theme_class_for(id, level, "")
+}
+
+fn gift_theme_class_for(id: &str, level: i64, variant: &str) -> String {
+    let (_, _, _, motif) = gift_theme(id);
+    let real = if crate::gift_bg::background_for_variant(id, variant, level).is_some() {
+        " gft-real"
+    } else {
+        ""
+    };
+    format!("gft-th {motif}{real}")
+}
+
+fn gift_short(id: &str) -> Option<&str> {
+    let short = id.strip_prefix("tg_").unwrap_or(id).trim();
+    if short.is_empty()
+        || short.starts_with("gift_")
+        || short.chars().all(|ch| ch.is_ascii_digit())
+    {
+        None
+    } else {
+        Some(short)
+    }
+}
+
+fn gift_base_img(id: &str) -> Option<String> {
+    gift_short(id).map(|short| format!("gifts/{short}.webp"))
+}
+
+fn gift_base_tgs(id: &str) -> String {
+    gift_short(id)
+        .map(|short| format!("tgs/by_name/{short}.tgs"))
+        .unwrap_or_default()
+}
+
+fn gift_claim_tgs(claim: &GiftClaim) -> String {
+    if !claim.tgs.trim().is_empty() {
+        return claim.tgs.clone();
+    }
+    let tg = if claim.tg.trim().is_empty() {
+        gift_short(&claim.id).unwrap_or("").to_string()
+    } else {
+        claim.tg.clone()
+    };
+    if !claim.m.trim().is_empty() && !tg.is_empty() {
+        format!("models/{tg}/{}.tgs", claim.m.trim())
+    } else if !tg.is_empty() {
+        format!("tgs/by_name/{tg}.tgs")
+    } else {
+        String::new()
+    }
+}
+
+async fn fetch_tgs_json(url: &str) -> Option<JsValue> {
+    let response = Request::get(url).send().await.ok()?;
+    if !response.ok() {
+        return None;
+    }
+    let bytes = response.binary().await.ok()?;
+    let raw = if bytes.len() > 2 && bytes[0] == 0x1f && bytes[1] == 0x8b {
+        let mut decoder = flate2::read::GzDecoder::new(&bytes[..]);
+        let mut out = Vec::new();
+        std::io::Read::read_to_end(&mut decoder, &mut out).ok()?;
+        out
+    } else {
+        bytes
+    };
+    let text = String::from_utf8(raw).ok()?;
+    js_sys::JSON::parse(&text).ok()
+}
+
+fn mount_lottie(el: &HtmlDivElement, data: JsValue) -> Option<JsValue> {
+    let window = web_sys::window()?;
+    let lottie = js_sys::Reflect::get(&window, &JsValue::from_str("lottie")).ok()?;
+    if lottie.is_undefined() || lottie.is_null() {
+        return None;
+    }
+    let options = js_sys::Object::new();
+    js_sys::Reflect::set(&options, &JsValue::from_str("container"), el.as_ref()).ok()?;
+    js_sys::Reflect::set(
+        &options,
+        &JsValue::from_str("renderer"),
+        &JsValue::from_str("canvas"),
+    )
+    .ok()?;
+    js_sys::Reflect::set(&options, &JsValue::from_str("loop"), &JsValue::TRUE).ok()?;
+    js_sys::Reflect::set(&options, &JsValue::from_str("autoplay"), &JsValue::TRUE).ok()?;
+    js_sys::Reflect::set(&options, &JsValue::from_str("animationData"), &data).ok()?;
+    let settings = js_sys::Object::new();
+    js_sys::Reflect::set(
+        &settings,
+        &JsValue::from_str("preserveAspectRatio"),
+        &JsValue::from_str("xMidYMid meet"),
+    )
+    .ok()?;
+    js_sys::Reflect::set(&settings, &JsValue::from_str("clearCanvas"), &JsValue::TRUE).ok()?;
+    js_sys::Reflect::set(&options, &JsValue::from_str("rendererSettings"), &settings).ok()?;
+    let load = js_sys::Reflect::get(&lottie, &JsValue::from_str("loadAnimation"))
+        .ok()?
+        .dyn_into::<js_sys::Function>()
+        .ok()?;
+    load.call1(&lottie, &options).ok()
+}
+
+fn destroy_lottie(animation: JsValue) {
+    if let Ok(destroy) = js_sys::Reflect::get(&animation, &JsValue::from_str("destroy")) {
+        if let Some(destroy) = destroy.dyn_ref::<js_sys::Function>() {
+            let _ = destroy.call0(&animation);
+        }
+    }
+}
+
+/// Живая TGS-модель поверх настоящего backdrop. Пока модель грузится,
+/// показываем её webp-кадр, поэтому карточка никогда не остаётся пустой.
+#[component]
+fn GiftTgs(url: String, fallback: String) -> impl IntoView {
+    let node = NodeRef::<leptos::html::Div>::new();
+    let loaded = RwSignal::new(false);
+    let animation = send_wrapper::SendWrapper::new(std::rc::Rc::new(RefCell::new(None::<JsValue>)));
+
+    {
+        let animation = animation.clone();
+        on_cleanup(move || {
+            if let Some(animation) = animation.borrow_mut().take() {
+                destroy_lottie(animation);
+            }
+        });
+    }
+
+    Effect::new(move |_| {
+        let Some(el) = node.get() else {
+            return;
+        };
+        let url = url.clone();
+        let animation = animation.clone();
+        if url.trim().is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            let Some(data) = fetch_tgs_json(&url).await else {
+                return;
+            };
+            if let Some(handle) = mount_lottie(&el, data) {
+                *animation.borrow_mut() = Some(handle);
+                gloo_timers::future::TimeoutFuture::new(60).await;
+                loaded.set(true);
+            }
+        });
+    });
+
+    view! {
+        <div class="gft-lottie" node_ref=node></div>
+        {if fallback.trim().is_empty() {
+            ().into_any()
+        } else {
+            view! {
+                <img
+                    class="gft-fallback"
+                    class:gft-fallback-off=move || loaded.get()
+                    src=fallback
+                    alt=""
+                />
+            }
+            .into_any()
+        }}
+    }
+}
+
+fn gift_claim_stage_art(claim: &GiftClaim) -> AnyView {
+    let level = claim.un.max(0);
+    let variant = claim.m.clone();
+    let theme_class = format!("gft-art {}", gift_theme_class_for(&claim.id, level, &variant));
+    let style = gift_theme_style_for(&claim.id, level, &variant);
+    let tg = if claim.tg.trim().is_empty() {
+        gift_short(&claim.id).unwrap_or("").to_string()
+    } else {
+        claim.tg.clone()
+    };
+    let variant_img = if !claim.m.trim().is_empty() {
+        gift_variant_img(&tg, &claim.m)
+    } else {
+        String::new()
+    };
+    let fallback = if !variant_img.trim().is_empty() {
+        variant_img
+    } else if claim.img.trim().is_empty() {
+        gift_base_img(&claim.id).unwrap_or_default()
+    } else {
+        claim.img.clone()
+    };
+    let tgs = gift_model_url(&gift_claim_tgs(claim));
+    view! {
+        <div class=theme_class style=style>
+            <GiftTgs url=tgs fallback=fallback/>
+        </div>
+    }
+    .into_any()
+}
+
+fn gift_stage_art(gift: &Gift, claim: Option<&GiftClaim>) -> AnyView {
+    if let Some(claim) = claim {
+        return gift_claim_stage_art(claim);
+    }
+    let theme_class = format!("gft-art {}", gift_theme_class_for(&gift.id, 0, ""));
+    let style = gift_theme_style_for(&gift.id, 0, "");
+    let fallback = if gift.img.trim().is_empty() {
+        gift_base_img(&gift.id).unwrap_or_default()
+    } else {
+        gift.img.clone()
+    };
+    let tgs = gift_model_url(&gift_base_tgs(&gift.id));
+    view! {
+        <div class=theme_class style=style>
+            <GiftTgs url=tgs fallback=fallback/>
+        </div>
+    }
+    .into_any()
+}
+
+fn gift_art(id: &str, img: &str, emoji: &str, class: &str) -> AnyView {
+    gift_art_at(id, img, emoji, class, 0)
+}
+
+fn gift_static_art(
+    id: &str,
+    img: &str,
+    emoji: &str,
+    class: &str,
+    level: i64,
+    variant: &str,
+) -> AnyView {
+    let theme_class = format!("{class} {}", gift_theme_class_for(id, level, variant));
+    let style = gift_theme_style_for(id, level, variant);
     if img.trim().is_empty() {
         let emoji = if emoji.trim().is_empty() {
             "🎁".to_string()
         } else {
             emoji.to_string()
         };
-        view! { <div class=class><span>{emoji}</span></div> }.into_any()
+        view! { <div class=theme_class style=style><span>{emoji}</span></div> }.into_any()
     } else {
-        let src = img.to_string();
-        view! { <div class=class><img src=src alt="" loading="lazy"/></div> }.into_any()
+        view! {
+            <div class=theme_class style=style>
+                <img src=img.to_string() alt="" loading="lazy"/>
+            </div>
+        }
+        .into_any()
     }
+}
+
+fn gift_art_at(id: &str, img: &str, emoji: &str, class: &str, level: i64) -> AnyView {
+    let fallback = if img.trim().is_empty() {
+        gift_base_img(id).unwrap_or_default()
+    } else {
+        img.to_string()
+    };
+    gift_static_art(id, &fallback, emoji, class, level, "")
 }
 
 const GIFT_MODEL_BASE: &str =
@@ -828,135 +1137,38 @@ fn gift_model_url(path: &str) -> String {
     }
 }
 
-fn gift_claim_art(claim: &GiftClaim, class: &str) -> AnyView {
-    if claim.up > 0 && !claim.tgs.trim().is_empty() {
-        view! {
-            <GiftClaimLottie
-                tgs=claim.tgs.clone()
-                img=claim.img.clone()
-                e=claim.e.clone()
-                class=class.to_string()
-            />
-        }
-        .into_any()
+fn gift_variant_img(tg: &str, variant: &str) -> String {
+    let tg = tg.trim();
+    let variant = variant.trim();
+    if tg.is_empty() || variant.is_empty() {
+        String::new()
     } else {
-        gift_art(&claim.img, &claim.e, class)
+        gift_model_url(&format!("models/{tg}/{variant}.webp"))
     }
 }
 
-/// Анимированная TGS-модель улучшенного подарка с webp-заглушкой.
-#[component]
-fn GiftClaimLottie(tgs: String, img: String, e: String, class: String) -> impl IntoView {
-    let node = NodeRef::<leptos::html::Div>::new();
-    Effect::new(move |_| {
-        let Some(container) = node.get() else {
-            return;
-        };
-        let Some(window) = web_sys::window() else {
-            return;
-        };
-        let Ok(lottie) = js_sys::Reflect::get(&window, &JsValue::from_str("lottie")) else {
-            return;
-        };
-        if lottie.is_null() || lottie.is_undefined() {
-            return;
-        }
-        let Ok(load) = js_sys::Reflect::get(&lottie, &JsValue::from_str("loadAnimation"))
-        else {
-            return;
-        };
-        let Ok(load) = load.dyn_into::<js_sys::Function>() else {
-            return;
-        };
-        let url = gift_model_url(&tgs);
-        let lottie = lottie.clone();
-        let load = load.clone();
-        spawn_local(async move {
-            let Ok(response) = Request::get(&url).send().await else {
-                return;
-            };
-            let Ok(bytes) = response.binary().await else {
-                return;
-            };
-            // TGS — это gzip-нутый Lottie JSON. CDN отдаёт его без
-            // Content-Encoding, поэтому распаковываем вручную.
-            let bytes = if bytes.starts_with(&[0x1f, 0x8b]) {
-                let mut out = Vec::new();
-                let decoder = flate2::read::GzDecoder::new(&bytes[..]);
-                if std::io::Read::read_to_end(&mut { decoder }, &mut out).is_err() {
-                    return;
-                }
-                out
-            } else {
-                bytes
-            };
-            let Ok(text) = String::from_utf8(bytes) else {
-                return;
-            };
-            let Ok(data) = js_sys::JSON::parse(&text) else {
-                return;
-            };
-            if container.class_list().contains("gft-lottie-ready") {
-                return;
-            }
-            let _ = container.class_list().add_1("gft-lottie-ready");
-            container.set_inner_html("");
-            let params = js_sys::Object::new();
-            let _ = js_sys::Reflect::set(
-                &params,
-                &JsValue::from_str("container"),
-                container.as_ref(),
-            );
-            let _ = js_sys::Reflect::set(
-                &params,
-                &JsValue::from_str("renderer"),
-                &JsValue::from_str("svg"),
-            );
-            let _ = js_sys::Reflect::set(
-                &params,
-                &JsValue::from_str("loop"),
-                &JsValue::from_bool(true),
-            );
-            let _ = js_sys::Reflect::set(
-                &params,
-                &JsValue::from_str("autoplay"),
-                &JsValue::from_bool(true),
-            );
-            let _ = js_sys::Reflect::set(
-                &params,
-                &JsValue::from_str("animationData"),
-                &data,
-            );
-            let settings = js_sys::Object::new();
-            let _ = js_sys::Reflect::set(
-                &settings,
-                &JsValue::from_str("preserveAspectRatio"),
-                &JsValue::from_str("xMidYMid meet"),
-            );
-            let _ = js_sys::Reflect::set(
-                &params,
-                &JsValue::from_str("rendererSettings"),
-                &settings,
-            );
-            let _ = load.call1(&lottie, &params);
-        });
-    });
-    let fallback = if img.trim().is_empty() {
-        let emoji = if e.trim().is_empty() {
-            "🎁".to_string()
-        } else {
-            e
-        };
-        view! { <span>{emoji}</span> }.into_any()
+fn gift_claim_art(claim: &GiftClaim, class: &str) -> AnyView {
+    let base_img = if claim.img.trim().is_empty() {
+        gift_base_img(&claim.id).unwrap_or_default()
     } else {
-        view! { <img src=img alt="" loading="lazy"/> }.into_any()
+        claim.img.clone()
     };
-    view! {
-        <div class=class>
-            {fallback}
-            <div class="gft-lottie" node_ref=node></div>
-        </div>
-    }
+    let tg = if claim.tg.trim().is_empty() {
+        gift_short(&claim.id).unwrap_or("").to_string()
+    } else {
+        claim.tg.clone()
+    };
+    let variant_img = if !claim.m.trim().is_empty() {
+        gift_variant_img(&tg, &claim.m)
+    } else {
+        String::new()
+    };
+    let img = if variant_img.trim().is_empty() {
+        base_img
+    } else {
+        variant_img
+    };
+    gift_static_art(&claim.id, &img, &claim.e, class, claim.un, &claim.m)
 }
 
 fn user_marks(user: Option<&User>, full: bool, catalog: &HashMap<String, Verification>) -> AnyView {
@@ -1059,6 +1271,8 @@ pub fn app_root() -> impl IntoView {
     let modal = RwSignal::new(None::<Modal>);
     let toast = RwSignal::new(None::<String>);
     let viewer = RwSignal::new(None::<Media>);
+    let upgrade = RwSignal::new(None::<UpgradeAnim>);
+    let upgrade_skip = RwSignal::new(false);
     let ctx = Ctx {
         state,
         me,
@@ -1067,6 +1281,8 @@ pub fn app_root() -> impl IntoView {
         modal,
         toast,
         viewer,
+        upgrade,
+        upgrade_skip,
     };
     provide_context(ctx);
     crate::firebase::start(state, me);
@@ -1447,6 +1663,7 @@ fn Main() -> impl IntoView {
             }}
             <ModalHost/>
             <MediaViewer/>
+            <GiftUpgradeOverlayHost/>
         </div>
     }
 }
@@ -2679,7 +2896,7 @@ fn ProfileBody(me: String) -> impl IntoView {
                                         .map(|gift| {
                                             view! {
                                                 <div class="gft-mini" title=gift.n.clone()>
-                                                    {gift_art(&gift.img, &gift.e, "gft-art")}
+                                                    {gift_claim_art(&gift, "gft-art")}
                                                     <span>{gift.n.clone()}</span>
                                                 </div>
                                             }
@@ -2849,6 +3066,297 @@ fn ModalHead(title: &'static str) -> impl IntoView {
     }
 }
 
+fn gift_variant_pretty(variant: &str) -> String {
+    let mut out = String::new();
+    let mut cap = true;
+    for ch in variant.chars() {
+        if ch == '_' || ch == '-' || ch.is_whitespace() {
+            if !out.is_empty() && !out.ends_with(' ') {
+                out.push(' ');
+            }
+            cap = true;
+        } else if cap {
+            out.extend(ch.to_uppercase());
+            cap = false;
+        } else {
+            out.push(ch);
+        }
+    }
+    out.trim().to_string()
+}
+
+fn upgrade_backdrop_label(gift_id: &str, variant: &str) -> String {
+    crate::gift_bg::background_name_for_variant(gift_id, variant)
+        .unwrap_or("Фон подарка")
+        .to_string()
+}
+
+#[component]
+fn GiftUpgradeOverlayHost() -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    view! {
+        <div>
+            {move || match ctx.upgrade.get() {
+                None => ().into_any(),
+                Some(UpgradeAnim::Spinning(state)) => {
+                    view! { <GiftUpgradeSpin state=state/> }.into_any()
+                }
+                Some(UpgradeAnim::Done(state)) => {
+                    view! { <GiftUpgradeResult state=state/> }.into_any()
+                }
+            }}
+        </div>
+    }
+}
+
+/// Карточка улучшения в стиле Telegram: модель крутится «рилом» на настоящем
+/// фоне, строки модели и фона мигают, затем карточка останавливается на результате.
+#[component]
+fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let UpgradeSpinState {
+        gift_id,
+        tg,
+        gift_name,
+        variants,
+    } = state;
+    let len = variants.len();
+    let start = if len > 0 {
+        (js_sys::Date::now() as usize) % len
+    } else {
+        0
+    };
+    let pick = |offset: usize| -> String {
+        if len == 0 {
+            String::new()
+        } else {
+            variants[(start + offset) % len].clone()
+        }
+    };
+    let cur_v = RwSignal::new(pick(0));
+    let next_v = RwSignal::new(pick(1 % len.max(1)));
+    let prev_v = RwSignal::new(pick(len.saturating_sub(1)));
+    let idx = RwSignal::new(start);
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stop_cleanup = stopped.clone();
+    on_cleanup(move || stop_cleanup.store(true, Ordering::Relaxed));
+    if len > 1 {
+        let loop_stopped = stopped.clone();
+        let loop_variants = variants.clone();
+        spawn_local(async move {
+            while !loop_stopped.load(Ordering::Relaxed) {
+                gloo_timers::future::TimeoutFuture::new(76).await;
+                if loop_stopped.load(Ordering::Relaxed) {
+                    break;
+                }
+                idx.update(|i| *i = (*i + 1) % len);
+                let i = idx.get_untracked();
+                cur_v.set(loop_variants[i].clone());
+                prev_v.set(loop_variants[(i + len - 1) % len].clone());
+                next_v.set(loop_variants[(i + 1) % len].clone());
+            }
+        });
+    }
+    let preload = variants
+        .iter()
+        .map(|variant| {
+            let url = gift_variant_img(&tg, variant);
+            view! { <img src=url alt=""/> }
+        })
+        .collect_view();
+    let model_count = variants.len();
+    let gid_style = gift_id.clone();
+    let hero_style = move || gift_theme_style_for(&gid_style, 0, &cur_v.get());
+    let model_label = move || {
+        let v = cur_v.get();
+        if v.is_empty() {
+            "…".to_string()
+        } else {
+            gift_variant_pretty(&v)
+        }
+    };
+    let gid_bg = gift_id;
+    let bg_label = move || upgrade_backdrop_label(&gid_bg, &cur_v.get());
+    let tg_cur = tg.clone();
+    let cur_src = move || gift_variant_img(&tg_cur, &cur_v.get());
+    let tg_prev = tg.clone();
+    let prev_src = move || gift_variant_img(&tg_prev, &prev_v.get());
+    let next_src = move || gift_variant_img(&tg, &next_v.get());
+    let skip = move |_| {
+        ctx.upgrade_skip.set(true);
+        ctx.upgrade.set(None);
+    };
+    let title = if gift_name.trim().is_empty() {
+        "Подарок".to_string()
+    } else {
+        gift_name
+    };
+    view! {
+        <div
+            class="gft-rv-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Улучшение подарка"
+        >
+            <div class="gft-rv-sheet gft-rv-sheet-spin">
+                <div class="gft-rv-preload" aria-hidden="true">{preload}</div>
+                <div class="gft-rv-hero" style=hero_style>
+                    <div class="gft-rv-top">
+                        <button
+                            class="gft-rv-x"
+                            type="button"
+                            aria-label="Пропустить анимацию"
+                            on:click=skip
+                        >
+                            {icon("x", 16, false)}
+                        </button>
+                    </div>
+                    <div class="gft-rv-stage">
+                        <img class="gft-rv-ghost gft-rv-l" src=prev_src alt=""/>
+                        <img class="gft-rv-ghost gft-rv-r" src=next_src alt=""/>
+                        <img class="gft-rv-main" src=cur_src alt=""/>
+                    </div>
+                    <div class="gft-rv-heading">
+                        <h2>{title}</h2>
+                        <div class="gft-rv-sub">
+                            {format!("Улучшаем подарок · {} моделей", model_count)}
+                        </div>
+                    </div>
+                </div>
+                <div class="gft-rv-panel">
+                    <div class="gft-rv-table">
+                        <div class="gft-rv-row">
+                            <span>"Владелец"</span>
+                            <b>"Вы"</b>
+                        </div>
+                        <div class="gft-rv-row">
+                            <span>"Модель"</span>
+                            <b class="gft-rv-reel-text">{model_label}</b>
+                        </div>
+                        <div class="gft-rv-row">
+                            <span>"Фон"</span>
+                            <b class="gft-rv-reel-text">{bg_label}</b>
+                        </div>
+                        <div class="gft-rv-row">
+                            <span>"Статус"</span>
+                            <b class="gft-rv-pending">"Улучшается…"</b>
+                        </div>
+                    </div>
+                    <button class="gft-rv-btn" type="button" on:click=skip>"Пропустить"</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+fn GiftUpgradeResult(state: UpgradeDoneState) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let UpgradeDoneState { claim, spin } = state;
+    let UpgradeSpinState {
+        gift_id, gift_name, ..
+    } = spin;
+    let level = claim.un.max(1);
+    let hero_variant = if claim.m.trim().is_empty() {
+        String::new()
+    } else {
+        claim.m.clone()
+    };
+    let hero_style = gift_theme_style_for(&gift_id, level, &hero_variant);
+    let tg = if claim.tg.trim().is_empty() {
+        gift_short(&claim.id).unwrap_or("").to_string()
+    } else {
+        claim.tg.clone()
+    };
+    let variant_img = if !claim.m.trim().is_empty() {
+        gift_variant_img(&tg, &claim.m)
+    } else {
+        String::new()
+    };
+    let fallback = if !variant_img.trim().is_empty() {
+        variant_img
+    } else if claim.img.trim().is_empty() {
+        gift_base_img(&claim.id).unwrap_or_default()
+    } else {
+        claim.img.clone()
+    };
+    let tgs = gift_model_url(&gift_claim_tgs(&claim));
+    let model_label = if claim.m.trim().is_empty() {
+        claim.n.clone()
+    } else {
+        gift_variant_pretty(&claim.m)
+    };
+    let bg_label = upgrade_backdrop_label(&gift_id, &claim.m);
+    let sub_label = if claim.num > 0 {
+        format!("Коллекционный №{}", claim.num)
+    } else {
+        "Улучшенный подарок".to_string()
+    };
+    let title = if gift_name.trim().is_empty() {
+        claim.n.clone()
+    } else {
+        gift_name
+    };
+    let close = move |_| {
+        ctx.upgrade_skip.set(false);
+        ctx.upgrade.set(None);
+    };
+    view! {
+        <div
+            class="gft-rv-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label="Подарок улучшен"
+        >
+            <div class="gft-rv-sheet gft-rv-sheet-done">
+                <div class="gft-rv-hero" style=hero_style>
+                    <div class="gft-rv-top">
+                        <button
+                            class="gft-rv-x"
+                            type="button"
+                            aria-label="Закрыть"
+                            on:click=close
+                        >
+                            {icon("x", 16, false)}
+                        </button>
+                    </div>
+                    <div class="gft-rv-stage gft-rv-stage-done">
+                        <div class="gft-rv-bloom" aria-hidden="true"></div>
+                        <div class="gft-rv-final gft-art">
+                            <GiftTgs url=tgs fallback=fallback/>
+                        </div>
+                    </div>
+                    <div class="gft-rv-heading">
+                        <h2>{title}</h2>
+                        <div class="gft-rv-sub">{sub_label}</div>
+                    </div>
+                </div>
+                <div class="gft-rv-panel">
+                    <div class="gft-rv-table">
+                        <div class="gft-rv-row">
+                            <span>"Владелец"</span>
+                            <b>"Вы"</b>
+                        </div>
+                        <div class="gft-rv-row">
+                            <span>"Модель"</span>
+                            <b class="gft-rv-final-val">{model_label}</b>
+                        </div>
+                        <div class="gft-rv-row">
+                            <span>"Фон"</span>
+                            <b>{bg_label}</b>
+                        </div>
+                        <div class="gft-rv-row">
+                            <span>"Статус"</span>
+                            <b class="gft-rv-ok">"Улучшен"</b>
+                        </div>
+                    </div>
+                    <button class="gft-rv-btn" type="button" on:click=close>"Продолжить"</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
 fn gift_market_view(
     balance: u64,
     mine: Vec<GiftClaim>,
@@ -2864,7 +3372,11 @@ fn gift_market_view(
     let owned_ids: HashSet<String> = mine.iter().map(|gift| gift.id.clone()).collect();
     let upgradable_ids: HashSet<String> = mine
         .iter()
-        .filter(|claim| !gift_catalog::variants_for(&claim.tg).is_empty())
+        .filter(|claim| {
+            claim.up == 0
+                && claim.un == 0
+                && !gift_catalog::variants_for(&claim.tg).is_empty()
+        })
         .map(|claim| claim.id.clone())
         .collect();
     let live_count = catalog.len();
@@ -2909,9 +3421,9 @@ fn gift_market_view(
                                 let can_upgrade = upgradable_ids.contains(&gift.id);
                                 let status = if can_upgrade {
                                     "Улучшить".to_string()
-                                } else if gift.up > 0 {
-                                    if gift.un > 0 {
-                                        format!("уровень {}", gift.un)
+                                } else if gift.up > 0 || gift.un > 0 {
+                                    if gift.num > 0 {
+                                        format!("улучшен · №{}", gift.num)
                                     } else {
                                         "улучшен".to_string()
                                     }
@@ -3000,7 +3512,7 @@ fn gift_market_view(
                                 } else {
                                     grams_label(price)
                                 };
-                                let can_upgrade = owned && !gift_variants(&gift).is_empty();
+                                let can_upgrade = upgradable_ids.contains(&gift.id);
                                 let card_class = if owned {
                                     "gft-mcard owned"
                                 } else if !in_stock {
@@ -3033,7 +3545,7 @@ fn gift_market_view(
                                         }
                                     >
                                         <div class="gft-mart">
-                                            {gift_art(&gift.img, &gift.e, "gft-art")}
+                                            {gift_art(&gift.id, &gift.img, &gift.e, "gft-art")}
                                         </div>
                                         <b class="gft-mname">{gift.n.clone()}</b>
                                         <span class="gft-price">
@@ -3072,7 +3584,12 @@ fn gift_detail_view(
     upgrade_error: RwSignal<String>,
 ) -> AnyView {
     let owned = owned_claim.is_some();
-    let upgradable = owned && !variants.is_empty();
+    let upgradable = owned
+        && !variants.is_empty()
+        && owned_claim
+            .as_ref()
+            .map(|claim| claim.up == 0 && claim.un == 0)
+            .unwrap_or(false);
     let limited = gift.limited();
     let in_stock = gift.in_stock();
     let price = gift.price();
@@ -3102,19 +3619,23 @@ fn gift_detail_view(
     let enough_upgrade = balance >= upgrade_price;
     let upgrade_shortfall = upgrade_price.saturating_sub(balance);
     let level = owned_claim.as_ref().map(|claim| claim.un.max(0)).unwrap_or(0);
-    let current_variant = owned_claim
+    let upgraded = owned_claim
         .as_ref()
-        .map(|claim| claim.m.replace('_', " "))
-        .unwrap_or_default();
+        .map(|claim| claim.up > 0 || claim.un > 0)
+        .unwrap_or(false);
+    let claim_num = owned_claim.as_ref().map(|claim| claim.num).unwrap_or(0);
     let display_name = owned_claim
         .as_ref()
         .map(|claim| claim.n.trim().to_string())
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| gift.n.clone());
-    let art = match owned_claim.as_ref() {
-        Some(claim) => gift_claim_art(claim, "gft-art"),
-        None => gift_art(&gift.img, &gift.e, "gft-art"),
-    };
+    let art = gift_stage_art(&gift, owned_claim.as_ref());
+    let stage_variant = owned_claim.as_ref().map(|claim| claim.m.clone()).unwrap_or_default();
+    let stage_class = format!(
+        "gft-stage {}",
+        gift_theme_class_for(&gift.id, level, &stage_variant)
+    );
+    let stage_style = gift_theme_style_for(&gift.id, level, &stage_variant);
     let buy_gift = gift.clone();
     let buy_click = move |_| {
         if busy.get_untracked() {
@@ -3160,6 +3681,16 @@ fn gift_detail_view(
         });
     };
     let upgrade_gift = gift.clone();
+    let upgrade_spin = UpgradeSpinState {
+        gift_id: gift.id.clone(),
+        tg: if gift.tg.trim().is_empty() {
+            gift_short(&gift.id).unwrap_or("").to_string()
+        } else {
+            gift.tg.clone()
+        },
+        gift_name: gift.n.clone(),
+        variants: variants.clone(),
+    };
     let upgrade_click = move |_| {
         if busy_upgrade.get_untracked() {
             return;
@@ -3172,8 +3703,14 @@ fn gift_detail_view(
             return;
         };
         let gid = upgrade_gift.id.clone();
+        let spin_state = upgrade_spin.clone();
+        let spin_done = upgrade_spin.clone();
+        let started = now_ms();
         busy_upgrade.set(true);
         upgrade_error.set(String::new());
+        ctx.upgrade_skip.set(false);
+        ctx.upgrade
+            .set(Some(UpgradeAnim::Spinning(spin_state)));
         spawn_local(async move {
             match api_call(
                 "gift_upgrade",
@@ -3182,24 +3719,44 @@ fn gift_detail_view(
             .await
             {
                 Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
-                    let upgraded_name = value
-                        .pointer("/claim/n")
-                        .and_then(Value::as_str)
-                        .unwrap_or("Подарок")
-                        .to_string();
+                    let claim = value
+                        .get("claim")
+                        .cloned()
+                        .and_then(|raw| serde_json::from_value::<GiftClaim>(raw).ok());
                     apply_gift_upgrade(ctx, &gid, &value);
+                    loop {
+                        let elapsed = now_ms() - started;
+                        if elapsed >= 2600.0 || ctx.upgrade_skip.get_untracked() {
+                            break;
+                        }
+                        let wait = (2600.0 - elapsed).clamp(24.0, 70.0) as u32;
+                        gloo_timers::future::TimeoutFuture::new(wait).await;
+                    }
                     busy_upgrade.set(false);
                     confirm_upgrade.set(false);
                     upgrade_error.set(String::new());
-                    show_toast(ctx, format!("Улучшено: {upgraded_name}"));
+                    if ctx.upgrade_skip.get_untracked() {
+                        ctx.upgrade.set(None);
+                    } else if let Some(claim) = claim {
+                        ctx.upgrade
+                            .set(Some(UpgradeAnim::Done(UpgradeDoneState {
+                                claim,
+                                spin: spin_done,
+                            })));
+                    } else {
+                        ctx.upgrade.set(None);
+                        show_toast(ctx, "Подарок улучшен");
+                    }
                 }
                 Ok(value) => {
+                    ctx.upgrade.set(None);
                     let message = gift_upgrade_error_text(&value);
                     busy_upgrade.set(false);
                     upgrade_error.set(message.clone());
                     show_toast(ctx, message);
                 }
                 Err(message) => {
+                    ctx.upgrade.set(None);
                     busy_upgrade.set(false);
                     upgrade_error.set(message.clone());
                     show_toast(ctx, message);
@@ -3223,13 +3780,19 @@ fn gift_detail_view(
                 {icon("back", 14, false)}
                 <span>"К маркету"</span>
             </button>
-            <div class="gft-stage">{art}</div>
+            <div class=stage_class style=stage_style>
+                {art}
+            </div>
             <h3>{display_name.clone()}</h3>
             {if owned {
                 view! {
                     <div class="gft-owned-line">
-                        {if level > 0 {
-                            format!("В коллекции · уровень {level}")
+                        {if upgraded {
+                            if claim_num > 0 {
+                                format!("В коллекции · улучшенная модель · №{claim_num}")
+                            } else {
+                                "В коллекции · улучшенная модель".to_string()
+                            }
                         } else {
                             "В коллекции".to_string()
                         }}
@@ -3271,18 +3834,7 @@ fn gift_detail_view(
                                 <div class="gft-upgrade">
                                     <div class="gft-upgrade-head">
                                         <b>"Улучшение"</b>
-                                        <span>{if level > 0 {
-                                            format!("уровень {level}")
-                                        } else {
-                                            "базовый".to_string()
-                                        }}</span>
-                                    </div>
-                                    <div class="gft-upgrade-current">
-                                        {if current_variant.is_empty() {
-                                            "Базовый вариант".to_string()
-                                        } else {
-                                            format!("Сейчас: {current_variant}")
-                                        }}
+                                        <span>"одноразово"</span>
                                     </div>
                                     {if !enough_upgrade {
                                         view! {
@@ -3348,7 +3900,7 @@ fn gift_detail_view(
                                                 {format!("Улучшить за {upgrade_price_label}")}
                                             </button>
                                             <div class="gft-buyhint">
-                                                "Каждое улучшение открывает новый вариант. Улучшать можно несколько раз."
+                                                "Улучшение одноразовое: подарок получит одну из моделей Telegram. Повторно улучшить его нельзя."
                                             </div>
                                         }
                                         .into_any()
@@ -4494,7 +5046,7 @@ fn ProfileModal(name: String) -> impl IntoView {
                                     .map(|gift| {
                                         view! {
                                             <div class="gft-mini" title=gift.n.clone()>
-                                                {gift_art(&gift.img, &gift.e, "gft-art")}
+                                                {gift_claim_art(&gift, "gft-art")}
                                                 <span>{gift.n.clone()}</span>
                                             </div>
                                         }

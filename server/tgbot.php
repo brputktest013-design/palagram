@@ -383,6 +383,15 @@ function fb_request(string $method, string $path, $value = null): array {
   return [true, is_array($json) ? $json : null];
 }
 
+/** Следующий порядковый номер коллекционного подарка (№1, №2, ...). */
+function next_collectible_number(string $gid): int {
+  $path = 'gift_numbers/' . $gid;
+  [$ok, $cur] = fb_request('GET', $path);
+  $next = ($ok && is_numeric($cur) ? max(0, (int)$cur) : 0) + 1;
+  [$putOk, ] = fb_request('PUT', $path, $next);
+  return $putOk ? $next : 0;
+}
+
 /** Каталог лотов: номера и юзернеймы с ценой в граммах. */
 function lots(): array {
   $l = rd('lots', []);
@@ -2018,6 +2027,7 @@ if ($a === 'gift_buy') {
     $claim['tgs'] = !empty($gift['base']) ? (string)$gift['base'] : ('tgs/by_name/' . $tg . '.tgs');
     $claim['up'] = 0;
     $claim['un'] = 0;
+    $claim['num'] = 0;
   }
 
   $updated = $current;
@@ -2106,8 +2116,13 @@ if ($a === 'gift_upgrade') {
   if (!$claimOk) { unlock($h); fail('buy'); }
   if (!is_array($existing)) { unlock($h); fail('not_owned'); }
 
-  $level = max(0, (int)($existing['un'] ?? 0)) + 1;
-  $variant = (string)$variants[($level - 1) % count($variants)];
+  if ((int)($existing['up'] ?? 0) > 0 || (int)($existing['un'] ?? 0) > 0) {
+    unlock($h);
+    fail('already_upgraded');
+  }
+
+  $level = 1;
+  $variant = (string)$variants[random_int(0, count($variants) - 1)];
   $price = isset($gift['up_p']) && is_numeric($gift['up_p'])
     ? max(0, (int)$gift['up_p'])
     : max(0, (int)($gift['p'] ?? 0));
@@ -2120,12 +2135,14 @@ if ($a === 'gift_upgrade') {
   $prefix = trim((string)($gift['up'] ?? ''));
   if ($prefix === '') $prefix = 'models/' . $tg . '/';
   if (!str_ends_with($prefix, '/')) $prefix .= '/';
+  $serial = next_collectible_number($gid);
   $updatedClaim = $existing;
   $updatedClaim['tg'] = $tg;
   $updatedClaim['m'] = $variant;
   $updatedClaim['tgs'] = $prefix . $variant . '.tgs';
   $updatedClaim['up'] = 1;
   $updatedClaim['un'] = $level;
+  $updatedClaim['num'] = $serial;
   $updatedClaim['n'] = (string)($gift['n'] ?? ($existing['n'] ?? $gid))
     . ' · ' . tg_pretty_variant($variant);
   $updatedClaim['ts'] = (int)round(microtime(true) * 1000);
