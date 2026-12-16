@@ -895,7 +895,7 @@ textarea.fld{resize:vertical;min-height:92px}
     });
     const totalModels = TG_GIFTS.reduce((n, g) => n + (g.u ? g.u.length : 0), 0);
     const info = $('#tgGiftInfo');
-    if (info) info.textContent = `Показано ${list.length} из ${TG_GIFTS.length} подарков · ${totalModels} улучшенных моделей · выкладывает и улучшает только админ · до улучшения: tgs/by_name, после улучшения: models/<название>/`;
+    if (info) info.textContent = `Показано ${list.length} из ${TG_GIFTS.length} подарков · ${totalModels} улучшенных моделей · выкладывает, назначает цену и улучшает только админ · покупка — в приложении за граммы · до улучшения: tgs/by_name, после улучшения: models/<название>/`;
     if (!list.length) {
       grid.innerHTML = '<div class="empty">Ничего не найдено</div>';
       return;
@@ -1008,7 +1008,7 @@ textarea.fld{resize:vertical;min-height:92px}
       </div>
       <div class="gm-stage" id="gmStage"><div class="gm-loading">Загружаю анимацию…</div></div>
       <div class="gm-path" id="gmPath">До улучшения · <code>${esc(tgBasePath(g))}</code></div>
-      <label class="lb">Каталог Palagram — выкладывает только админ</label>
+      <label class="lb">Каталог Palagram — выкладывает и назначает цену админ, покупают пользователи в приложении</label>
       <div class="gm-catline" id="gmCatStatus"></div>
       <div class="row" style="margin-top:8px">
         <input class="fld" id="gmTirage" type="number" min="1" step="1" value="1" placeholder="Тираж" style="width:110px;padding:10px">
@@ -1342,8 +1342,8 @@ textarea.fld{resize:vertical;min-height:92px}
             </div>
             <div class="card glass" style="margin-top:14px">
               <h2>Дроп подарков</h2>
-              <div class="sub">Каталог Palagram → «Подарки». Выложенные подарки видны всем, черновики — только здесь. Выдача привязывается к нику в Palagram.</div>
-              <div class="sub" style="margin:14px 0 8px"><b>Встроенные подарки Telegram (all-tgs)</b> · выкладывает только админ: задайте тираж и цену. Базовая модель до улучшения — <code>tgs/by_name/&lt;имя&gt;.tgs</code>, улучшенные — <code>models/&lt;имя&gt;/</code>. Улучшение назначается по порядку: 1-й улучшивший получает 1-ю модель из папки, 2-й — 2-ю и т.д.</div>
+              <div class="sub">Каталог Palagram → «Подарки». Выложенные подарки видны всем и покупаются в приложении за граммы, черновики — только здесь. Цена списывается с баланса, тираж уменьшается при покупке. Выдача привязывается к нику в Palagram.</div>
+              <div class="sub" style="margin:14px 0 8px"><b>Встроенные подарки Telegram (all-tgs)</b> · выкладывает и назначает цену только админ: задайте тираж и цену, после чего подарок можно купить в приложении. Базовая модель до улучшения — <code>tgs/by_name/&lt;имя&gt;.tgs</code>, улучшенные — <code>models/&lt;имя&gt;/</code>. Улучшение назначается по порядку: 1-й улучшивший получает 1-ю модель из папки, 2-й — 2-ю и т.д.</div>
               <div class="row" style="margin-bottom:8px">
                 <input class="fld" id="tgSearch" placeholder="Поиск подарка по названию или short_name" style="flex:1;min-width:160px;padding:10px">
                 <select class="fld" id="tgCat" style="width:154px;padding:10px">
@@ -1359,7 +1359,7 @@ textarea.fld{resize:vertical;min-height:92px}
               <div class="row" style="margin-bottom:8px">
                 <input class="fld" id="giftEmoji" maxlength="4" value="🎁" style="width:62px;text-align:center;padding:10px">
                 <input class="fld" id="giftName" placeholder="Название" maxlength="40" style="flex:1;min-width:140px;padding:10px">
-                <input class="fld" id="giftPrice" type="number" min="0" value="0" placeholder="Цена" style="width:86px;padding:10px">
+                <input class="fld" id="giftPrice" type="number" min="0" value="0" placeholder="Цена, г" style="width:86px;padding:10px">
                 <select class="fld" id="giftLive" style="width:124px;padding:10px">
                   <option value="1">Выложить</option>
                   <option value="0">Черновик</option>

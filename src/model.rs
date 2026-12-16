@@ -294,15 +294,37 @@ pub struct Gift {
     pub n: String,
     /// Путь к картинке относительно сайта, например `gifts/g_heart.webp`.
     pub img: String,
-    /// Цена в CORD (для совместимости с дропом; в Palagram не списывается).
+    /// Цена в граммах. Списывается с баланса при покупке в приложении.
     pub p: i64,
     /// Выложен ли подарок всем.
     pub live: bool,
     pub ts: f64,
-    /// Тираж, заданный админом в админке.
+    /// Тираж, заданный админом в админке. 0 — без ограничения тиража.
     pub q: i64,
     /// Сколько экземпляров тиража осталось.
     pub left: i64,
+}
+
+impl Gift {
+    /// Цена в граммах; отрицательные значения считаются нулевыми.
+    pub fn price(&self) -> u64 {
+        self.p.max(0) as u64
+    }
+
+    /// Ограничен ли тираж подарка.
+    pub fn limited(&self) -> bool {
+        self.q > 0
+    }
+
+    /// Сколько экземпляров осталось для ограниченного тиража.
+    pub fn left_count(&self) -> i64 {
+        self.left.max(0)
+    }
+
+    /// Можно ли купить подарок сейчас (без учёта баланса и владения).
+    pub fn in_stock(&self) -> bool {
+        !self.limited() || self.left_count() > 0
+    }
 }
 
 /// Подарок, выданный конкретному пользователю.
@@ -602,6 +624,20 @@ impl AppState {
     pub fn posts_by(&self, name: &str) -> usize {
         self.feed.iter().filter(|p| p.n == name).count()
     }
+
+    /// Выданные подарки по нику без учёта регистра (ключи из админки в нижнем регистре).
+    pub fn claims_for(&self, name: &str) -> Vec<GiftClaim> {
+        self.gift_claims
+            .get(name)
+            .cloned()
+            .or_else(|| {
+                self.gift_claims
+                    .iter()
+                    .find(|(key, _)| key.eq_ignore_ascii_case(name))
+                    .map(|(_, list)| list.clone())
+            })
+            .unwrap_or_default()
+    }
 }
 
 pub fn robot_user() -> User {
@@ -718,6 +754,50 @@ pub fn plural(n: usize, one: &'static str, few: &'static str, many: &'static str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gift_price_and_tirage_rules() {
+        let mut gift = Gift {
+            p: -10,
+            ..Gift::default()
+        };
+        assert_eq!(gift.price(), 0);
+        assert!(!gift.limited());
+        assert!(gift.in_stock());
+
+        gift.p = 120;
+        assert_eq!(gift.price(), 120);
+
+        gift.q = 3;
+        gift.left = 0;
+        assert!(gift.limited());
+        assert!(!gift.in_stock());
+
+        gift.left = 2;
+        assert!(gift.in_stock());
+        assert_eq!(gift.left_count(), 2);
+
+        gift.left = -5;
+        assert_eq!(gift.left_count(), 0);
+        assert!(!gift.in_stock());
+    }
+
+    #[test]
+    fn gift_claims_lookup_ignores_case() {
+        let claim = GiftClaim {
+            id: "tg_scared_cat".into(),
+            n: "Scared Cat".into(),
+            ..GiftClaim::default()
+        };
+        let mut state = AppState::default();
+        state.gift_claims.insert(
+            "p1234".into(),
+            vec![claim.clone()],
+        );
+        assert_eq!(state.claims_for("p1234"), vec![claim.clone()]);
+        assert_eq!(state.claims_for("P1234"), vec![claim]);
+        assert!(state.claims_for("other").is_empty());
+    }
 
     #[test]
     fn duration_is_clamped_and_padded() {

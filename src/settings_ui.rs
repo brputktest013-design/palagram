@@ -30,7 +30,7 @@ const KW_CHATS: &str = "чаты звуки вибрация эффекты ст
 const KW_MEDIA: &str = "память данные кэш медиафайлы фото видео кружки голосовые файлы хранилище очистить";
 const KW_GROUPS: &str = "группы каналы боты новая группа новый канал palagram robots мои боты";
 const KW_PREMIUM: &str = "premium премиум подписка стикеры";
-const KW_GIFTS: &str = "подарки подарок gifts коллекция";
+const KW_GIFTS: &str = "подарки подарок gifts коллекция маркет купить покупка граммы";
 const KW_ACCOUNT: &str = "аккаунт профиль редактировать переписки скопировать данные выйти удалить";
 const KW_ABOUT: &str = "о приложении версия palagram локальные данные устройство android iphone ios айфон андроид";
 
@@ -994,7 +994,7 @@ fn SettingsBody(me: String) -> impl IntoView {
                             {move || {
                                 let count = ctx.state.with(|state| state.my_gifts.len());
                                 if count == 0 {
-                                    "Пока пусто — подарки выдаёт администратор".to_string()
+                                    "Маркет подарков — покупка за граммы".to_string()
                                 } else {
                                     format!(
                                         "{} {}",

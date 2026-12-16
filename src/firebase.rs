@@ -589,7 +589,6 @@ async fn sync_rtdb(
         items.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
         gift_claims.insert(nick, items);
     }
-    let my_gifts = gift_claims.get(me).cloned().unwrap_or_default();
     let mut verifications: HashMap<String, Verification> =
         get_rtdb(&format!("{base}/palagram/verifications.json"))
             .await?
@@ -624,13 +623,24 @@ async fn sync_rtdb(
     let me_blocked = my_mirror
         .map(|mirror| mirror.blocked == Some(true))
         .unwrap_or(false);
+    let my_gifts = gift_claims
+        .iter()
+        .find(|(nick, _)| nick.eq_ignore_ascii_case(&final_me))
+        .map(|(_, items)| items.clone())
+        .unwrap_or_else(|| {
+            gift_claims
+                .iter()
+                .find(|(nick, _)| nick.eq_ignore_ascii_case(me))
+                .map(|(_, items)| items.clone())
+                .unwrap_or_default()
+        });
 
     state.update(|s| {
         if let Some(nick) = renamed.as_deref() {
             s.rename_user(me, nick);
         }
         s.gifts = gifts;
-        s.my_gifts = gift_claims.get(&final_me).cloned().unwrap_or(my_gifts);
+        s.my_gifts = my_gifts;
         s.gift_claims = gift_claims;
         s.verifications = verifications;
         merge_users(s, &final_me, users.into_values().collect());

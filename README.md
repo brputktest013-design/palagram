@@ -55,6 +55,8 @@ php -S 127.0.0.1:8779
 - `palagram/users.json` — профили;
 - `palagram/posts.json` — посты;
 - `palagram/messages.json` — сообщения;
+- `palagram/gifts.json` — каталог подарков и остатки тиража;
+- `palagram/gift_claims.json` — купленные и выданные подарки по никам;
 - `palagram/meta.json` — служебные данные.
 
 `firebase-config.json`:

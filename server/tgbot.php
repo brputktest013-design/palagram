@@ -331,6 +331,58 @@ function fb_delete_account(string $pid): void {
   ]]));
 }
 
+/** Универсальный запрос к Realtime Database. Возвращает [успех, данные]. */
+function fb_request(string $method, string $path, $value = null): array {
+  global $DATABASE;
+  if ($DATABASE === '') return [false, null];
+  $clean = trim($path, '/');
+  $segments = array_map('rawurlencode', explode('/', $clean));
+  $url = rtrim($DATABASE, '/') . '/palagram/' . implode('/', $segments) . '.json';
+  $payload = $value === null ? null : json_encode($value, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  if (function_exists('curl_init')) {
+    $h = curl_init($url);
+    $opts = [
+      CURLOPT_CUSTOMREQUEST => $method,
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => 8,
+      CURLOPT_CONNECTTIMEOUT => 3,
+    ];
+    if ($payload !== null) {
+      $opts[CURLOPT_POSTFIELDS] = $payload;
+      $opts[CURLOPT_HTTPHEADER] = ['Content-Type: application/json'];
+    }
+    curl_setopt_array($h, $opts);
+    $raw = curl_exec($h);
+    $errno = curl_errno($h);
+    $code = (int)curl_getinfo($h, CURLINFO_HTTP_CODE);
+    curl_close($h);
+    if ($errno || $code < 200 || $code >= 300) return [false, null];
+    if ($raw === false || trim((string)$raw) === '') return [true, null];
+    $json = json_decode((string)$raw, true);
+    return [true, is_array($json) ? $json : null];
+  }
+  if (!ini_get('allow_url_fopen')) return [false, null];
+  $opts = [
+    'method' => $method,
+    'header' => "Content-Type: application/json\r\n",
+    'timeout' => 8,
+    'ignore_errors' => true,
+  ];
+  if ($payload !== null) $opts['content'] = $payload;
+  $raw = @file_get_contents($url, false, stream_context_create(['http' => $opts]));
+  $headers = function_exists('http_get_last_response_headers')
+    ? (http_get_last_response_headers() ?: [])
+    : ($http_response_header ?? []);
+  $code = 0;
+  if (isset($headers[0]) && preg_match('/\s(\d{3})\s/', $headers[0] . ' ', $match)) {
+    $code = (int)$match[1];
+  }
+  if ($raw === false || $code < 200 || $code >= 300) return [false, null];
+  if (trim($raw) === '') return [true, null];
+  $json = json_decode($raw, true);
+  return [true, is_array($json) ? $json : null];
+}
+
 /** Каталог лотов: номера и юзернеймы с ценой в граммах. */
 function lots(): array {
   $l = rd('lots', []);
@@ -1872,6 +1924,113 @@ if ($a === 'profile') {
   fb_sync_account($updated);
   ev('profile', $num, 'обновлён профиль @' . $updated['nick']);
   out(['ok' => true, 'account' => public_acc($updated)]);
+}
+
+if ($a === 'gift_buy') {
+  $acc = profile_account((string)($in['session'] ?? ''));
+  if (!$acc) fail('auth');
+  if (!empty($acc['blocked'])) fail('blocked');
+  if (!empty($acc['deleted'])) fail('deleted');
+  if ($DATABASE === '') fail('off');
+  $gid = trim((string)($in['gift'] ?? ($in['id'] ?? '')));
+  if ($gid === '' || strlen($gid) > 80 || !preg_match('/^[A-Za-z0-9_-]+$/', $gid)) fail('gift');
+  $num = (string)($acc['num'] ?? '');
+  if ($num === '') fail('auth');
+
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('auth'); }
+  $current = $all[$num];
+  if (!empty($current['blocked'])) { unlock($h); fail('blocked'); }
+  if (!empty($current['deleted'])) { unlock($h); fail('deleted'); }
+  $nick = strtolower(trim((string)($current['nick'] ?? '')));
+  if ($nick === '') { unlock($h); fail('auth'); }
+
+  [$giftOk, $gift] = fb_request('GET', 'gifts/' . $gid);
+  if (!$giftOk) { unlock($h); fail('buy'); }
+  if (!is_array($gift)) { unlock($h); fail('gift'); }
+  if (empty($gift['live'])) { unlock($h); fail('not_live'); }
+  $price = max(0, (int)($gift['p'] ?? 0));
+  $q = max(0, (int)($gift['q'] ?? 0));
+  $hasLeft = isset($gift['left']) && is_numeric($gift['left']);
+  $left = $hasLeft ? max(0, (int)$gift['left']) : $q;
+  $limited = $q > 0;
+  if ($limited && $left <= 0) { unlock($h); fail('sold_out'); }
+  $balance = max(0, (int)($current['bal'] ?? 0));
+  if ($balance < $price) {
+    unlock($h);
+    fail('no_money', ['balance' => $balance, 'price' => $price]);
+  }
+
+  $claimPath = 'gift_claims/' . $nick . '/' . $gid;
+  [$claimOk, $existing] = fb_request('GET', $claimPath);
+  if (!$claimOk) { unlock($h); fail('buy'); }
+  if (is_array($existing)) { unlock($h); fail('owned'); }
+
+  $isTg = ((string)($gift['cat'] ?? '') === 'tg' && !empty($gift['tg']));
+  $claim = [
+    'id' => (string)($gift['id'] ?? $gid),
+    'e' => (string)($gift['e'] ?? '🎁'),
+    'n' => (string)($gift['n'] ?? $gid),
+    'img' => (string)($gift['img'] ?? ''),
+    'ts' => (int)round(microtime(true) * 1000),
+  ];
+  if ($isTg) {
+    $tg = (string)$gift['tg'];
+    $claim['tg'] = $tg;
+    $claim['m'] = '';
+    $claim['tgs'] = !empty($gift['base']) ? (string)$gift['base'] : ('tgs/by_name/' . $tg . '.tgs');
+    $claim['up'] = 0;
+    $claim['un'] = 0;
+  }
+
+  $updated = $current;
+  $updated['bal'] = $balance - $price;
+  $all[$num] = $updated;
+  save_accounts($all);
+
+  $restoreBalance = static function () use ($num, $balance): void {
+    $fresh = accounts();
+    if (isset($fresh[$num])) {
+      $fresh[$num]['bal'] = $balance;
+      save_accounts($fresh);
+    }
+  };
+
+  [$putOk, ] = fb_request('PUT', $claimPath, $claim);
+  if (!$putOk) {
+    $restoreBalance();
+    unlock($h);
+    fail('buy');
+  }
+  if ($limited) {
+    $newLeft = max(0, $left - 1);
+    [$patchOk, ] = fb_request('PATCH', 'gifts/' . $gid, ['left' => $newLeft]);
+    if (!$patchOk) {
+      fb_request('DELETE', $claimPath);
+      $restoreBalance();
+      unlock($h);
+      fail('buy');
+    }
+    $gift['left'] = $newLeft;
+  }
+  $gift['id'] = $gid;
+  unlock($h);
+
+  fb_sync_account($updated);
+  ev('gift', $num, 'куплен подарок «' . (string)$claim['n'] . '»' . ($price > 0 ? ' за ' . fmt_grams($price) : ' бесплатно'));
+  out([
+    'ok' => true,
+    'account' => public_acc($updated),
+    'claim' => $claim,
+    'gift' => [
+      'id' => $gid,
+      'left' => (int)($gift['left'] ?? $left),
+      'q' => $q,
+      'p' => $price,
+    ],
+    'currency' => $CURRENCY,
+  ]);
 }
 
 /* ---------------------------- админка ---------------------------- */

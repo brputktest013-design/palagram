@@ -1424,6 +1424,106 @@ html.ios .st-style-row .st-seg,
     margin-top: 2px;
 }
 
+/* ------------------------------ подарки --------------------------------- */
+
+html.ios .gft-wallet,
+html.ios .gft-search,
+html.ios .gft-mcard,
+html.ios .gft-stage,
+html.ios .gft-stat,
+html.ios .gft-buycard {
+    border: 0 !important;
+    box-shadow: none !important;
+    background: rgba(120, 120, 128, 0.16) !important;
+    -webkit-backdrop-filter: none !important;
+    backdrop-filter: none !important;
+}
+
+html.ios .gft-wallet {
+    border-radius: 16px;
+}
+
+html.ios .gft-wallet-ic,
+html.ios .gft-back,
+html.ios .gft-badge,
+html.ios .gft-stock,
+html.ios .gft-mbtn,
+html.ios .gft-btn-ghost {
+    border: 0;
+    box-shadow: none;
+}
+
+html.ios .gft-mcard {
+    border-radius: 16px;
+    transition: transform 0.15s ease, opacity 0.15s ease;
+}
+
+html.ios .gft-mcard:active {
+    transform: scale(0.97);
+}
+
+html.ios .gft-mgrid {
+    gap: 8px;
+}
+
+html.ios .gft-mbtn {
+    background: var(--ac);
+    color: #fff;
+}
+
+html.ios .gft-mcard.owned .gft-mbtn,
+html.ios .gft-mcard.sold .gft-mbtn {
+    background: rgba(120, 120, 128, 0.24);
+    color: rgba(235, 235, 245, 0.6);
+}
+
+html.ios .gft-stage,
+html.ios .gft-stat,
+html.ios .gft-buycard {
+    border-radius: 14px;
+}
+
+html.ios .gft-stage .gft-art {
+    border: 0;
+    box-shadow: none;
+}
+
+html.ios .gft-badge.on,
+html.ios .gft-wallet-ic {
+    background: var(--ac);
+    color: #fff;
+}
+
+html.ios .gft-back,
+html.ios .gft-btn-ghost {
+    background: rgba(120, 120, 128, 0.24);
+    color: #fff;
+}
+
+html.ios .gft-confirm {
+    background: rgba(0, 0, 0, 0.22);
+    border: 0;
+    border-radius: 12px;
+}
+
+html.ios .gft-owned-banner {
+    border: 0;
+    border-radius: 12px;
+    background: rgba(52, 199, 89, 0.16);
+    color: #30d158;
+}
+
+html.ios .gft-error {
+    border: 0;
+    border-radius: 12px;
+    background: rgba(255, 69, 58, 0.16);
+    color: #ff6961;
+}
+
+html.ios .gft-empty {
+    color: var(--ios-label2);
+}
+
 /* --------------------- уменьшенная анимация ----------------------------- */
 
 @media (prefers-reduced-motion: reduce) {
