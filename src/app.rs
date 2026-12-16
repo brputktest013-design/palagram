@@ -4,7 +4,7 @@ use leptos::task::spawn_local;
 use serde_json::{json, Value};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
@@ -48,12 +48,26 @@ struct Ctx {
 }
 
 /// Состояние Telegram-анимации улучшения подарка.
-#[derive(Clone, PartialEq)]
+#[derive(Clone)]
 struct UpgradeSpinState {
     gift_id: String,
     tg: String,
     gift_name: String,
     variants: Vec<String>,
+    /// Индекс выпавшей модели + 1 (0 — ответ сервера ещё не пришёл).
+    target: Arc<AtomicUsize>,
+    /// Останавливалась ли лента на выпавшей модели.
+    landed: Arc<AtomicBool>,
+}
+
+impl PartialEq for UpgradeSpinState {
+    fn eq(&self, other: &Self) -> bool {
+        self.gift_id == other.gift_id
+            && self.tg == other.tg
+            && self.gift_name == other.gift_name
+            && self.variants == other.variants
+            && Arc::ptr_eq(&self.target, &other.target)
+    }
 }
 
 #[derive(Clone, PartialEq)]
@@ -3119,8 +3133,11 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
         tg,
         gift_name,
         variants,
+        target,
+        landed,
     } = state;
     let len = variants.len();
+    let spin_started = js_sys::Date::now();
     let start = if len > 0 {
         (js_sys::Date::now() as usize) % len
     } else {
@@ -3140,20 +3157,61 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
     let stopped = Arc::new(AtomicBool::new(false));
     let stop_cleanup = stopped.clone();
     on_cleanup(move || stop_cleanup.store(true, Ordering::Relaxed));
-    if len > 1 {
+    if len <= 1 {
+        landed.store(true, Ordering::Relaxed);
+    } else {
         let loop_stopped = stopped.clone();
         let loop_variants = variants.clone();
         spawn_local(async move {
-            while !loop_stopped.load(Ordering::Relaxed) {
+            // Быстрое вращение, пока сервер не вернул модель и не прошло ~1.45 c.
+            loop {
+                if loop_stopped.load(Ordering::Relaxed) {
+                    return;
+                }
+                let target_raw = target.load(Ordering::Relaxed);
+                let elapsed = js_sys::Date::now() - spin_started;
+                if target_raw != 0 && elapsed >= 1450.0 {
+                    break;
+                }
                 gloo_timers::future::TimeoutFuture::new(76).await;
                 if loop_stopped.load(Ordering::Relaxed) {
-                    break;
+                    return;
                 }
                 idx.update(|i| *i = (*i + 1) % len);
                 let i = idx.get_untracked();
                 cur_v.set(loop_variants[i].clone());
                 prev_v.set(loop_variants[(i + len - 1) % len].clone());
                 next_v.set(loop_variants[(i + 1) % len].clone());
+            }
+            let target_raw = target.load(Ordering::Relaxed);
+            if target_raw == 0 {
+                return;
+            }
+            // Плавно замедляемся и останавливаемся ровно на выпавшей модели.
+            let target_idx = (target_raw - 1) % len;
+            let delays: [u32; 8] = [44, 56, 72, 92, 118, 146, 182, 220];
+            let steps = delays.len();
+            for (k, delay) in delays.iter().enumerate() {
+                if loop_stopped.load(Ordering::Relaxed) {
+                    return;
+                }
+                gloo_timers::future::TimeoutFuture::new(*delay).await;
+                if loop_stopped.load(Ordering::Relaxed) {
+                    return;
+                }
+                let i = if k + 1 == steps {
+                    target_idx
+                } else {
+                    (target_idx + len - (steps - 1 - k)) % len
+                };
+                idx.set(i);
+                cur_v.set(loop_variants[i].clone());
+                prev_v.set(loop_variants[(i + len - 1) % len].clone());
+                next_v.set(loop_variants[(i + 1) % len].clone());
+            }
+            landed.store(true, Ordering::Relaxed);
+            while !loop_stopped.load(Ordering::Relaxed) {
+                gloo_timers::future::TimeoutFuture::new(120).await;
             }
         });
     }
@@ -3690,6 +3748,8 @@ fn gift_detail_view(
         },
         gift_name: gift.n.clone(),
         variants: variants.clone(),
+        target: Arc::new(AtomicUsize::new(0)),
+        landed: Arc::new(AtomicBool::new(false)),
     };
     let upgrade_click = move |_| {
         if busy_upgrade.get_untracked() {
@@ -3704,6 +3764,7 @@ fn gift_detail_view(
         };
         let gid = upgrade_gift.id.clone();
         let spin_state = upgrade_spin.clone();
+        let spin_live = upgrade_spin.clone();
         let spin_done = upgrade_spin.clone();
         let started = now_ms();
         busy_upgrade.set(true);
@@ -3723,13 +3784,31 @@ fn gift_detail_view(
                         .get("claim")
                         .cloned()
                         .and_then(|raw| serde_json::from_value::<GiftClaim>(raw).ok());
+                    if let Some(target_idx) = claim
+                        .as_ref()
+                        .and_then(|claim| spin_live.variants.iter().position(|v| v == &claim.m))
+                    {
+                        spin_live
+                            .target
+                            .store(target_idx + 1, Ordering::Relaxed);
+                    } else {
+                        spin_live.landed.store(true, Ordering::Relaxed);
+                    }
                     apply_gift_upgrade(ctx, &gid, &value);
                     loop {
-                        let elapsed = now_ms() - started;
-                        if elapsed >= 2600.0 || ctx.upgrade_skip.get_untracked() {
+                        if ctx.upgrade_skip.get_untracked() {
                             break;
                         }
-                        let wait = (2600.0 - elapsed).clamp(24.0, 70.0) as u32;
+                        let elapsed = now_ms() - started;
+                        let landed = spin_live.landed.load(Ordering::Relaxed);
+                        if (elapsed >= 2600.0 && landed) || elapsed >= 5200.0 {
+                            break;
+                        }
+                        let wait = if elapsed < 2600.0 {
+                            (2600.0 - elapsed).clamp(24.0, 70.0)
+                        } else {
+                            30.0
+                        } as u32;
                         gloo_timers::future::TimeoutFuture::new(wait).await;
                     }
                     busy_upgrade.set(false);
