@@ -4,6 +4,10 @@ use std::collections::HashMap;
 pub const OWNER: &str = "ilham";
 pub const ROBOT: &str = "palagram_robots";
 pub const DELETED_NAME: &str = "Удалённый аккаунт";
+/// Владелец официальной группы и канала Palagram.
+pub const MAIN_OWNER: &str = "root";
+pub const MAIN_GROUP_ID: &str = "palagram_chat";
+pub const MAIN_CHANNEL_ID: &str = "palagram_news";
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
@@ -109,6 +113,34 @@ impl Default for Privacy {
     }
 }
 
+/// Права администратора группы или канала (как в Telegram).
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(default)]
+pub struct AdminRights {
+    /// Изменение профиля группы/канала.
+    pub edit: bool,
+    /// Удаление сообщений.
+    pub delete: bool,
+    /// Добавление участников / подписчиков.
+    pub invite: bool,
+    /// Закрепление сообщений.
+    pub pin: bool,
+    /// Публикация сообщений в канале.
+    pub post: bool,
+}
+
+impl Default for AdminRights {
+    fn default() -> Self {
+        Self {
+            edit: true,
+            delete: true,
+            invite: true,
+            pin: true,
+            post: true,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Group {
@@ -119,6 +151,15 @@ pub struct Group {
     pub own: String,
     pub m: Vec<String>,
     pub hue: u16,
+    /// Описание группы или канала.
+    pub d: String,
+    /// Назначенные администраторы и их права.
+    pub adm: HashMap<String, AdminRights>,
+    /// Теги участников в этом чате: ник -> тег. Пустая строка — тег снят.
+    pub tags: HashMap<String, String>,
+    /// Локальная отметка «пользователь покинул группу» (не синхронизируется).
+    #[serde(default)]
+    pub left: bool,
 }
 
 impl Default for Group {
@@ -130,9 +171,127 @@ impl Default for Group {
             own: String::new(),
             m: Vec::new(),
             hue: 0,
+            d: String::new(),
+            adm: HashMap::new(),
+            tags: HashMap::new(),
+            left: false,
         }
     }
 }
+
+impl Group {
+    pub fn is_channel(&self) -> bool {
+        self.k == "c"
+    }
+
+    pub fn is_builtin(&self) -> bool {
+        self.id == MAIN_GROUP_ID || self.id == MAIN_CHANNEL_ID
+    }
+
+    pub fn is_admin(&self, name: &str) -> bool {
+        name == self.own || self.adm.contains_key(name)
+    }
+
+    /// Может ли пользователь публиковать сообщения в этом чате.
+    /// В каналах это владелец и администраторы с правом публикации.
+    pub fn can_post(&self, name: &str) -> bool {
+        if !self.m.iter().any(|member| member == name) && name != self.own {
+            return false;
+        }
+        if !self.is_channel() {
+            return true;
+        }
+        name == self.own
+            || self
+                .adm
+                .get(name)
+                .map(|rights| rights.post)
+                .unwrap_or(false)
+    }
+
+    pub fn tag_for(&self, name: &str) -> Option<&str> {
+        self.tags
+            .get(name)
+            .map(String::as_str)
+            .map(str::trim)
+            .filter(|tag| !tag.is_empty())
+    }
+
+    /// Права администратора; владелец имеет все права.
+    pub fn rights_for(&self, name: &str) -> AdminRights {
+        if name == self.own {
+            AdminRights::default()
+        } else {
+            self.adm.get(name).copied().unwrap_or_default()
+        }
+    }
+
+    fn admin_can(&self, name: &str, check: impl Fn(&AdminRights) -> bool) -> bool {
+        name == self.own || self.adm.get(name).is_some_and(check)
+    }
+
+    pub fn can_edit_info(&self, name: &str) -> bool {
+        self.admin_can(name, |rights| rights.edit)
+    }
+
+    pub fn can_delete(&self, name: &str) -> bool {
+        self.admin_can(name, |rights| rights.delete)
+    }
+
+    pub fn can_invite(&self, name: &str) -> bool {
+        self.admin_can(name, |rights| rights.invite)
+    }
+
+    pub fn can_pin(&self, name: &str) -> bool {
+        self.admin_can(name, |rights| rights.pin)
+    }
+}
+
+/// Официальная основная группа и официальный канал Palagram.
+pub fn builtin_groups() -> [Group; 2] {
+    [
+        Group {
+            id: MAIN_GROUP_ID.into(),
+            dn: "Palagram Chat".into(),
+            k: "g".into(),
+            own: MAIN_OWNER.into(),
+            m: Vec::new(),
+            hue: 262,
+            d: "Официальная основная группа Palagram. Общайтесь, задавайте вопросы и делитесь новостями.".into(),
+            adm: HashMap::new(),
+            tags: HashMap::new(),
+            left: false,
+        },
+        Group {
+            id: MAIN_CHANNEL_ID.into(),
+            dn: "Palagram".into(),
+            k: "c".into(),
+            own: MAIN_OWNER.into(),
+            m: Vec::new(),
+            hue: 205,
+            d: "Официальный канал Palagram: новости, обновления и анонсы.".into(),
+            adm: HashMap::new(),
+            tags: HashMap::new(),
+            left: false,
+        },
+    ]
+}
+
+pub fn official_owner_user() -> User {
+    User {
+        n: MAIN_OWNER.into(),
+        dn: "Хирос Клод".into(),
+        h: "!".into(),
+        rank: 10,
+        prem: true,
+        hue: 164,
+        bio: "Владелец Palagram.".into(),
+        ..Default::default()
+    }
+}
+
+pub const WELCOME_CHANNEL_ID: u64 = 1_700_000_000_101;
+pub const WELCOME_GROUP_ID: u64 = 1_700_000_000_102;
 
 /// Вложение сообщения. Сами данные лежат в IndexedDB под ключом `id`,
 /// а в сообщении хранится только короткая ссылка и метаданные.
@@ -371,6 +530,15 @@ pub struct GiftClaim {
     pub un: i64,
     /// Порядковый номер коллекционного подарка после улучшения (0 — не присвоен).
     pub num: i64,
+    /// Независимый от модели фон подарка: seed для выбора настоящего backdrop Telegram.
+    #[serde(default)]
+    pub bg: String,
+    /// Подарок установлен в премиум-статус профиля владельца.
+    #[serde(default)]
+    pub ps: bool,
+    /// Ник, который подарил этот подарок (пусто — куплен или выдан себе).
+    #[serde(default)]
+    pub gf: String,
 }
 
 /// Динамический значок верификации. Создаётся в админке и хранится в Firebase,
@@ -483,6 +651,83 @@ impl AppState {
         self
     }
 
+    /// Гарантирует наличие официальной основной группы и канала у каждого
+    /// пользователя, а также их владельца — Хирос Клод.
+    pub fn ensure_official_chats(&mut self, me: &str) {
+        if !self.users.contains_key(MAIN_OWNER) {
+            self.users.insert(MAIN_OWNER.into(), official_owner_user());
+        } else if let Some(owner) = self.users.get_mut(MAIN_OWNER) {
+            if owner.del {
+                *owner = official_owner_user();
+            } else if owner.dn.trim().is_empty() {
+                owner.dn = "Хирос Клод".into();
+            }
+        }
+        let mut known: Vec<String> = self
+            .users
+            .values()
+            .filter(|user| !user.bot && !user.del)
+            .map(|user| user.n.clone())
+            .collect();
+        known.sort();
+        for template in builtin_groups() {
+            let id = template.id.clone();
+            let entry = self.groups.entry(id.clone()).or_insert_with(|| template.clone());
+            // Название, тип и владелец официальных чатов фиксированы.
+            entry.id = id.clone();
+            entry.dn = template.dn.clone();
+            entry.k = template.k.clone();
+            entry.own = template.own.clone();
+            if entry.hue == 0 {
+                entry.hue = template.hue;
+            }
+            if entry.d.trim().is_empty() {
+                entry.d = template.d.clone();
+            }
+            entry.left = false;
+            for nick in &known {
+                if !entry.m.iter().any(|member| member == nick) {
+                    entry.m.push(nick.clone());
+                }
+            }
+            if !entry.m.iter().any(|member| member == me) && !me.is_empty() {
+                entry.m.push(me.to_string());
+            }
+            if !entry.m.iter().any(|member| member == MAIN_OWNER) {
+                entry.m.insert(0, MAIN_OWNER.to_string());
+            }
+            entry.adm.remove(MAIN_OWNER);
+            let members = entry.m.clone();
+            entry.adm.retain(|nick, _| members.iter().any(|m| m == nick));
+        }
+        // Приветственные сообщения от владельца с фиксированными ID,
+        // чтобы они не дублировались при синхронизации между устройствами.
+        let channel_key = group_key(MAIN_CHANNEL_ID);
+        let channel_msgs = self.msgs.entry(channel_key).or_default();
+        if !channel_msgs.iter().any(|msg| msg.id == WELCOME_CHANNEL_ID) {
+            channel_msgs.push(Msg {
+                id: WELCOME_CHANNEL_ID,
+                f: MAIN_OWNER.into(),
+                x: "Добро пожаловать в официальный канал Palagram! Здесь публикуются новости и обновления.".into(),
+                t: "10:00".into(),
+                ..Default::default()
+            });
+            channel_msgs.sort_by_key(|m| m.id);
+        }
+        let group_chat_key = group_key(MAIN_GROUP_ID);
+        let group_msgs = self.msgs.entry(group_chat_key).or_default();
+        if !group_msgs.iter().any(|msg| msg.id == WELCOME_GROUP_ID) {
+            group_msgs.push(Msg {
+                id: WELCOME_GROUP_ID,
+                f: MAIN_OWNER.into(),
+                x: "Добро пожаловать в основную группу Palagram! Общайтесь и будьте в курсе событий.".into(),
+                t: "10:00".into(),
+                ..Default::default()
+            });
+            group_msgs.sort_by_key(|m| m.id);
+        }
+    }
+
     /// Меняет публичный ник, сохраняя чаты, группы и подписки.
     pub fn rename_user(&mut self, old: &str, new: &str) -> bool {
         if old == new || old.is_empty() || new.is_empty() {
@@ -532,6 +777,12 @@ impl AppState {
             }
             if group.own == old {
                 group.own = new.to_string();
+            }
+            if let Some(rights) = group.adm.remove(old) {
+                group.adm.insert(new.to_string(), rights);
+            }
+            if let Some(tag) = group.tags.remove(old) {
+                group.tags.insert(new.to_string(), tag);
             }
         }
         for post in self.feed.iter_mut() {

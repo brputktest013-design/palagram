@@ -191,6 +191,16 @@ async fn attach_single_file(
     })
 }
 
+fn chat_can_post(ctx: Ctx, chat: &str, me: &str) -> bool {
+    ctx.state.with(|state| {
+        state
+            .groups
+            .get(chat)
+            .map(|group| group.can_post(me))
+            .unwrap_or(true)
+    })
+}
+
 /* ------------------------------- ChatView --------------------------- */
 
 #[component]
@@ -624,6 +634,21 @@ pub fn ChatView(name: String) -> impl IntoView {
     let header_chat = name.clone();
     let greeting_me = me.clone();
     let greeting_thread = chat.clone();
+    let can_post_cw = {
+        let chat = name.clone();
+        let me = me.clone();
+        move || chat_can_post(ctx, &chat, &me)
+    };
+    let can_post_rec = {
+        let chat = name.clone();
+        let me = me.clone();
+        move || chat_can_post(ctx, &chat, &me)
+    };
+    let can_post_ro = {
+        let chat = name.clone();
+        let me = me.clone();
+        move || chat_can_post(ctx, &chat, &me)
+    };
 
     view! {
         <section
@@ -801,7 +826,7 @@ pub fn ChatView(name: String) -> impl IntoView {
                     None => ().into_any(),
                 }}
 
-                <div class="cw" class:hidden=move || rec_state.get() != 0>
+                <div class="cw" class:hidden=move || rec_state.get() != 0 || !can_post_cw()>
                     <button
                         class="ib2"
                         aria-label="Вложения"
@@ -859,7 +884,7 @@ pub fn ChatView(name: String) -> impl IntoView {
                     </button>
                 </div>
 
-                <div class="cw rec-cw" class:hidden=move || rec_state.get() == 0>
+                <div class="cw rec-cw" class:hidden=move || rec_state.get() == 0 || !can_post_rec()>
                     <div class="recbar glass">
                         <button
                             class="ib2 rec-cancel"
@@ -921,6 +946,14 @@ pub fn ChatView(name: String) -> impl IntoView {
                         </button>
                     </div>
                 </div>
+
+                <Show when=move || !can_post_ro()>
+                    <div class="cw ro">
+                        <div class="inw ro-note">
+                            <span>"📢 Публиковать сообщения могут только администраторы канала"</span>
+                        </div>
+                    </div>
+                </Show>
             </div>
 
             <Show when=move || emoji.get()>

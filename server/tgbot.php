@@ -2019,6 +2019,8 @@ if ($a === 'gift_buy') {
     'n' => (string)($gift['n'] ?? $gid),
     'img' => (string)($gift['img'] ?? ''),
     'ts' => (int)round(microtime(true) * 1000),
+    // Фон не привязан к модели: отдельный случайный seed для backdrop Telegram.
+    'bg' => (string)random_int(100000, 999999),
   ];
   if ($isTg) {
     $tg = (string)$gift['tg'];
@@ -2143,6 +2145,8 @@ if ($a === 'gift_upgrade') {
   $updatedClaim['up'] = 1;
   $updatedClaim['un'] = $level;
   $updatedClaim['num'] = $serial;
+  // Фон выбирается независимо от выпавшей модели.
+  $updatedClaim['bg'] = (string)random_int(100000, 999999);
   $updatedClaim['n'] = (string)($gift['n'] ?? ($existing['n'] ?? $gid))
     . ' · ' . tg_pretty_variant($variant);
   $updatedClaim['ts'] = (int)round(microtime(true) * 1000);
@@ -2182,6 +2186,125 @@ if ($a === 'gift_upgrade') {
       'variants' => count($variants),
     ],
     'currency' => $CURRENCY,
+  ]);
+}
+
+
+if ($a === 'gift_give') {
+  $acc = profile_account((string)($in['session'] ?? ''));
+  if (!$acc) fail('auth');
+  if (!empty($acc['blocked'])) fail('blocked');
+  if (!empty($acc['deleted'])) fail('deleted');
+  if ($DATABASE === '') fail('off');
+  $gid = trim((string)($in['gift'] ?? ($in['id'] ?? '')));
+  if ($gid === '' || strlen($gid) > 80 || !preg_match('/^[A-Za-z0-9_-]+$/', $gid)) fail('gift');
+  $num = (string)($acc['num'] ?? '');
+  if ($num === '') fail('auth');
+  $to = strtolower(ltrim(trim((string)($in['to'] ?? '')), '@'));
+  if ($to === '' || strlen($to) > 32 || !preg_match('/^[A-Za-z0-9_]+$/', $to)) fail('to');
+
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('auth'); }
+  $current = $all[$num];
+  if (!empty($current['blocked'])) { unlock($h); fail('blocked'); }
+  if (!empty($current['deleted'])) { unlock($h); fail('deleted'); }
+  $nick = strtolower(trim((string)($current['nick'] ?? '')));
+  if ($nick === '') { unlock($h); fail('auth'); }
+  if ($to === $nick) { unlock($h); fail('self'); }
+  $target = acc_by_nick($to);
+  if (!$target || !empty($target['deleted']) || !empty($target['blocked'])) {
+    unlock($h);
+    fail('user');
+  }
+
+  $srcPath = 'gift_claims/' . $nick . '/' . $gid;
+  [$srcOk, $claim] = fb_request('GET', $srcPath);
+  if (!$srcOk || !is_array($claim)) { unlock($h); fail('not_owned'); }
+  $dstPath = 'gift_claims/' . $to . '/' . $gid;
+  [$dstOk, $existing] = fb_request('GET', $dstPath);
+  if (!$dstOk) { unlock($h); fail('gift'); }
+  if (is_array($existing)) { unlock($h); fail('target_owned'); }
+
+  $given = $claim;
+  $given['id'] = (string)($claim['id'] ?? $gid);
+  $given['ts'] = (int)round(microtime(true) * 1000);
+  $given['gf'] = $nick;
+  unset($given['ps']);
+  [$putOk, ] = fb_request('PUT', $dstPath, $given);
+  if (!$putOk) { unlock($h); fail('gift'); }
+  [$delOk, ] = fb_request('DELETE', $srcPath);
+  if (!$delOk) {
+    fb_request('DELETE', $dstPath);
+    unlock($h);
+    fail('gift');
+  }
+  unlock($h);
+
+  ev('gift', $num, 'подарил подарок «' . (string)($given['n'] ?? $gid) . '» @' . $to);
+  out([
+    'ok' => true,
+    'to' => $to,
+    'claim' => $given,
+  ]);
+}
+
+if ($a === 'gift_status') {
+  $acc = profile_account((string)($in['session'] ?? ''));
+  if (!$acc) fail('auth');
+  if (!empty($acc['blocked'])) fail('blocked');
+  if (!empty($acc['deleted'])) fail('deleted');
+  if ($DATABASE === '') fail('off');
+  $gid = trim((string)($in['gift'] ?? ($in['id'] ?? '')));
+  if ($gid === '' || strlen($gid) > 80 || !preg_match('/^[A-Za-z0-9_-]+$/', $gid)) fail('gift');
+  $num = (string)($acc['num'] ?? '');
+  if ($num === '') fail('auth');
+  $on = !array_key_exists('on', $in) || (bool)$in['on'];
+
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('auth'); }
+  $current = $all[$num];
+  if (!empty($current['blocked'])) { unlock($h); fail('blocked'); }
+  if (!empty($current['deleted'])) { unlock($h); fail('deleted'); }
+  if (empty($current['premium'])) { unlock($h); fail('premium'); }
+  $nick = strtolower(trim((string)($current['nick'] ?? '')));
+  if ($nick === '') { unlock($h); fail('auth'); }
+
+  $claimPath = 'gift_claims/' . $nick . '/' . $gid;
+  [$claimOk, $claim] = fb_request('GET', $claimPath);
+  if (!$claimOk || !is_array($claim)) { unlock($h); fail('not_owned'); }
+  [$allOk, $claims] = fb_request('GET', 'gift_claims/' . $nick);
+  if (!$allOk) { unlock($h); fail('gift'); }
+  if (!is_array($claims)) $claims = [];
+
+  $changed = [];
+  foreach ($claims as $id => $item) {
+    if (!is_array($item)) continue;
+    $was = !empty($item['ps']);
+    if ($id === $gid) continue;
+    if ($was) {
+      $item['ps'] = false;
+      $changed[(string)$id] = $item;
+    }
+  }
+  $updated = $claim;
+  $updated['ps'] = $on;
+  $changed[$gid] = $updated;
+  foreach ($changed as $id => $item) {
+    $path = 'gift_claims/' . $nick . '/' . (string)$id;
+    [$putOk, ] = fb_request('PUT', $path, $item);
+    if (!$putOk) { unlock($h); fail('gift'); }
+  }
+  unlock($h);
+
+  ev('gift', $num, ($on ? 'установил подарок «' : 'убрал из премиум-статуса «')
+    . (string)($updated['n'] ?? $gid) . '»');
+  out([
+    'ok' => true,
+    'on' => $on,
+    'claim' => $updated,
+    'claims' => array_values($changed),
   ]);
 }
 

@@ -54,6 +54,10 @@ struct UpgradeSpinState {
     tg: String,
     gift_name: String,
     variants: Vec<String>,
+    /// Seed фона подарка (не зависит от модели).
+    bg_seed: String,
+    /// Итоговый seed фона из ответа сервера (независим от выпавшей модели).
+    landed_bg: Arc<std::sync::Mutex<String>>,
     /// Индекс выпавшей модели + 1 (0 — ответ сервера ещё не пришёл).
     target: Arc<AtomicUsize>,
     /// Останавливалась ли лента на выпавшей модели.
@@ -66,6 +70,8 @@ impl PartialEq for UpgradeSpinState {
             && self.tg == other.tg
             && self.gift_name == other.gift_name
             && self.variants == other.variants
+            && self.bg_seed == other.bg_seed
+            && Arc::ptr_eq(&self.landed_bg, &other.landed_bg)
             && Arc::ptr_eq(&self.target, &other.target)
     }
 }
@@ -491,6 +497,7 @@ fn ensure_user_chats(state: &mut AppState, me: &str) {
             }],
         );
     }
+    state.ensure_official_chats(me);
 }
 
 fn mark_read(state: &mut AppState, me: &str, chat: &str) {
@@ -561,6 +568,15 @@ fn send_message_full(
     let Some(me) = ctx.me.get_untracked() else {
         return false;
     };
+    let denied_channel = ctx.state.with_untracked(|s| {
+        s.groups
+            .get(chat)
+            .is_some_and(|group| !group.can_post(&me))
+    });
+    if denied_channel {
+        show_toast(ctx, "Публиковать могут только администраторы канала");
+        return false;
+    }
     let text = raw.trim_end().to_string();
     if media.is_none() && text.trim().is_empty() {
         return false;
@@ -781,6 +797,83 @@ fn gift_upgrade_error_text(value: &Value) -> String {
     }
 }
 
+fn gift_give_error_text(value: &Value) -> String {
+    match value.get("err").and_then(Value::as_str).unwrap_or("") {
+        "auth" => "Сессия истекла. Выйдите и войдите заново по коду из бота.".into(),
+        "blocked" => "Аккаунт заблокирован администратором.".into(),
+        "deleted" => "Аккаунт удалён. Дарение недоступно.".into(),
+        "to" => "Укажите корректный ник получателя (1–5 символов: латиница, цифры, _).".into(),
+        "self" => "Нельзя подарить подарок самому себе.".into(),
+        "user" => "Получатель не найден или недоступен.".into(),
+        "not_owned" => "Этого подарка нет в вашей коллекции.".into(),
+        "target_owned" => "У получателя уже есть такой подарок.".into(),
+        "gift" | "off" => "Не удалось передать подарок. Попробуйте ещё раз.".into(),
+        _ => "Не удалось подарить подарок. Попробуйте ещё раз.".into(),
+    }
+}
+
+fn gift_status_error_text(value: &Value) -> String {
+    match value.get("err").and_then(Value::as_str).unwrap_or("") {
+        "auth" => "Сессия истекла. Выйдите и войдите заново по коду из бота.".into(),
+        "blocked" => "Аккаунт заблокирован администратором.".into(),
+        "deleted" => "Аккаунт удалён. Статус недоступен.".into(),
+        "premium" => "Премиум-статус доступен только пользователям с Premium.".into(),
+        "not_owned" => "Этого подарка нет в вашей коллекции.".into(),
+        "gift" | "off" => "Не удалось изменить статус. Попробуйте ещё раз.".into(),
+        _ => "Не удалось изменить премиум-статус. Попробуйте ещё раз.".into(),
+    }
+}
+
+fn apply_gift_status(ctx: Ctx, gid: &str, on: bool) {
+    let me = ctx.me.get_untracked().unwrap_or_default();
+    if me.is_empty() {
+        return;
+    }
+    ctx.state.update(|state| {
+        let key = state
+            .gift_claims
+            .keys()
+            .find(|key| key.eq_ignore_ascii_case(&me))
+            .cloned()
+            .unwrap_or_else(|| me.clone());
+        if let Some(list) = state.gift_claims.get_mut(&key) {
+            for claim in list.iter_mut() {
+                claim.ps = on && claim.id == gid;
+            }
+        }
+        for claim in state.my_gifts.iter_mut() {
+            claim.ps = on && claim.id == gid;
+        }
+    });
+}
+
+fn apply_gift_give(ctx: Ctx, me: &str, to: &str, gid: &str, claim: &GiftClaim) {
+    ctx.state.update(|state| {
+        let me_key = state
+            .gift_claims
+            .keys()
+            .find(|key| key.eq_ignore_ascii_case(me))
+            .cloned()
+            .unwrap_or_else(|| me.to_string());
+        if let Some(list) = state.gift_claims.get_mut(&me_key) {
+            list.retain(|item| item.id != gid);
+        }
+        state.my_gifts.retain(|item| item.id != gid);
+        let to_key = state
+            .gift_claims
+            .keys()
+            .find(|key| key.eq_ignore_ascii_case(to))
+            .cloned()
+            .unwrap_or_else(|| to.to_string());
+        let list = state.gift_claims.entry(to_key).or_default();
+        list.retain(|item| item.id != gid);
+        let mut given = claim.clone();
+        given.ps = false;
+        given.gf = me.to_string();
+        list.insert(0, given);
+    });
+}
+
 fn apply_gift_claim_update(ctx: Ctx, gid: &str, value: &Value, bought: bool) {
     let new_balance = value.pointer("/account/bal").and_then(Value::as_u64);
     let new_claim: Option<GiftClaim> = value
@@ -870,10 +963,21 @@ fn gift_theme_style(id: &str, level: i64) -> String {
     gift_theme_style_for(id, level, "")
 }
 
-fn gift_theme_style_for(id: &str, level: i64, variant: &str) -> String {
+fn claim_backdrop_seed(claim: &GiftClaim) -> String {
+    let stored = claim.bg.trim();
+    if !stored.is_empty() {
+        return stored.to_string();
+    }
+    // Старые коллекционные подарки без поля bg получают фон по независимому
+    // от модели seed (уникальность подарка), а не по выпавшей модели.
+    crate::gift_bg::claim_seed(&claim.id, &claim.tg, claim.ts, claim.num)
+}
+
+fn gift_theme_style_for(id: &str, level: i64, seed: &str) -> String {
     let (c1, c2, c3, _) = gift_theme(id);
     let mut style = format!("--g1:{c1};--g2:{c2};--g3:{c3};");
-    if let Some(path) = crate::gift_bg::background_for_variant(id, variant, level) {
+    let _ = level;
+    if let Some(path) = crate::gift_bg::background_for_seed(id, seed) {
         style.push_str(&format!("--gft-bg:url('./{path}');"));
     }
     style
@@ -883,9 +987,10 @@ fn gift_theme_class(id: &str, level: i64) -> String {
     gift_theme_class_for(id, level, "")
 }
 
-fn gift_theme_class_for(id: &str, level: i64, variant: &str) -> String {
+fn gift_theme_class_for(id: &str, level: i64, seed: &str) -> String {
     let (_, _, _, motif) = gift_theme(id);
-    let real = if crate::gift_bg::background_for_variant(id, variant, level).is_some() {
+    let _ = level;
+    let real = if crate::gift_bg::background_for_seed(id, seed).is_some() {
         " gft-real"
     } else {
         ""
@@ -1050,9 +1155,9 @@ fn GiftTgs(url: String, fallback: String) -> impl IntoView {
 
 fn gift_claim_stage_art(claim: &GiftClaim) -> AnyView {
     let level = claim.un.max(0);
-    let variant = claim.m.clone();
-    let theme_class = format!("gft-art {}", gift_theme_class_for(&claim.id, level, &variant));
-    let style = gift_theme_style_for(&claim.id, level, &variant);
+    let seed = claim_backdrop_seed(claim);
+    let theme_class = format!("gft-art {}", gift_theme_class_for(&claim.id, level, &seed));
+    let style = gift_theme_style_for(&claim.id, level, &seed);
     let tg = if claim.tg.trim().is_empty() {
         gift_short(&claim.id).unwrap_or("").to_string()
     } else {
@@ -1083,8 +1188,9 @@ fn gift_stage_art(gift: &Gift, claim: Option<&GiftClaim>) -> AnyView {
     if let Some(claim) = claim {
         return gift_claim_stage_art(claim);
     }
-    let theme_class = format!("gft-art {}", gift_theme_class_for(&gift.id, 0, ""));
-    let style = gift_theme_style_for(&gift.id, 0, "");
+    let base_seed = format!("base:{}", gift.id);
+    let theme_class = format!("gft-art {}", gift_theme_class_for(&gift.id, 0, &base_seed));
+    let style = gift_theme_style_for(&gift.id, 0, &base_seed);
     let fallback = if gift.img.trim().is_empty() {
         gift_base_img(&gift.id).unwrap_or_default()
     } else {
@@ -1109,10 +1215,10 @@ fn gift_static_art(
     emoji: &str,
     class: &str,
     level: i64,
-    variant: &str,
+    seed: &str,
 ) -> AnyView {
-    let theme_class = format!("{class} {}", gift_theme_class_for(id, level, variant));
-    let style = gift_theme_style_for(id, level, variant);
+    let theme_class = format!("{class} {}", gift_theme_class_for(id, level, seed));
+    let style = gift_theme_style_for(id, level, seed);
     if img.trim().is_empty() {
         let emoji = if emoji.trim().is_empty() {
             "🎁".to_string()
@@ -1136,7 +1242,8 @@ fn gift_art_at(id: &str, img: &str, emoji: &str, class: &str, level: i64) -> Any
     } else {
         img.to_string()
     };
-    gift_static_art(id, &fallback, emoji, class, level, "")
+    let seed = format!("base:{id}:{level}");
+    gift_static_art(id, &fallback, emoji, class, level, &seed)
 }
 
 const GIFT_MODEL_BASE: &str =
@@ -1182,7 +1289,8 @@ fn gift_claim_art(claim: &GiftClaim, class: &str) -> AnyView {
     } else {
         variant_img
     };
-    gift_static_art(&claim.id, &img, &claim.e, class, claim.un, &claim.m)
+    let seed = claim_backdrop_seed(claim);
+    gift_static_art(&claim.id, &img, &claim.e, class, claim.un, &seed)
 }
 
 fn user_marks(user: Option<&User>, full: bool, catalog: &HashMap<String, Verification>) -> AnyView {
@@ -2742,6 +2850,7 @@ fn ProfileBody(me: String) -> impl IntoView {
                         ().into_any()
                     }}
                 </div>
+                <PremiumStatusCard name=me.clone()/>
                 <div class="pacts">
                     <button class="pact" on:click=move |_| ctx.modal.set(Some(Modal::EditProfile))>
                         {icon("pencil", 22, false)}<span>"Изменить"</span>
@@ -3044,7 +3153,14 @@ fn ModalHost() -> impl IntoView {
                                     view! { <ChatMenuModal name=name/> }.into_any()
                                 }
                                 Modal::Profile(name) => {
-                                    view! { <ProfileModal name=name/> }.into_any()
+                                    let is_group = ctx
+                                        .state
+                                        .with_untracked(|s| s.is_group(&name));
+                                    if is_group {
+                                        view! { <GroupProfileModal name=name/> }.into_any()
+                                    } else {
+                                        view! { <ProfileModal name=name/> }.into_any()
+                                    }
                                 }
                                 Modal::ConfirmClearChats => {
                                     view! { <ConfirmClearChatsModal/> }.into_any()
@@ -3099,9 +3215,9 @@ fn gift_variant_pretty(variant: &str) -> String {
     out.trim().to_string()
 }
 
-fn upgrade_backdrop_label(gift_id: &str, variant: &str) -> String {
-    crate::gift_bg::background_name_for_variant(gift_id, variant)
-        .unwrap_or("Фон подарка")
+fn upgrade_backdrop_label(gift_id: &str, seed: &str) -> String {
+    crate::gift_bg::background_name_for_seed(gift_id, seed)
+        .unwrap_or("Фон Telegram")
         .to_string()
 }
 
@@ -3133,6 +3249,8 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
         tg,
         gift_name,
         variants,
+        bg_seed,
+        landed_bg,
         target,
         landed,
     } = state;
@@ -3151,6 +3269,7 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
         }
     };
     let cur_v = RwSignal::new(pick(0));
+    let cur_bg = RwSignal::new(bg_seed.clone());
     let next_v = RwSignal::new(pick(1 % len.max(1)));
     let prev_v = RwSignal::new(pick(len.saturating_sub(1)));
     let idx = RwSignal::new(start);
@@ -3162,7 +3281,10 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
     } else {
         let loop_stopped = stopped.clone();
         let loop_variants = variants.clone();
+        let loop_bg = bg_seed.clone();
+        let loop_landed_bg = landed_bg.clone();
         spawn_local(async move {
+            let mut tick: usize = 0;
             // Быстрое вращение, пока сервер не вернул модель и не прошло ~1.45 c.
             loop {
                 if loop_stopped.load(Ordering::Relaxed) {
@@ -3177,9 +3299,12 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
                 if loop_stopped.load(Ordering::Relaxed) {
                     return;
                 }
+                tick = tick.wrapping_add(1);
                 idx.update(|i| *i = (*i + 1) % len);
                 let i = idx.get_untracked();
                 cur_v.set(loop_variants[i].clone());
+                // Фон крутится независимо от модели.
+                cur_bg.set(format!("spin:{loop_bg}:{tick}"));
                 prev_v.set(loop_variants[(i + len - 1) % len].clone());
                 next_v.set(loop_variants[(i + 1) % len].clone());
             }
@@ -3199,6 +3324,7 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
                 if loop_stopped.load(Ordering::Relaxed) {
                     return;
                 }
+                tick = tick.wrapping_add(1);
                 let i = if k + 1 == steps {
                     target_idx
                 } else {
@@ -3206,6 +3332,17 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
                 };
                 idx.set(i);
                 cur_v.set(loop_variants[i].clone());
+                if k + 1 == steps {
+                    let final_bg = loop_landed_bg
+                        .lock()
+                        .map(|seed| seed.clone())
+                        .unwrap_or_default();
+                    if !final_bg.trim().is_empty() {
+                        cur_bg.set(final_bg);
+                    }
+                } else {
+                    cur_bg.set(format!("spin:{loop_bg}:{tick}"));
+                }
                 prev_v.set(loop_variants[(i + len - 1) % len].clone());
                 next_v.set(loop_variants[(i + 1) % len].clone());
             }
@@ -3224,7 +3361,7 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
         .collect_view();
     let model_count = variants.len();
     let gid_style = gift_id.clone();
-    let hero_style = move || gift_theme_style_for(&gid_style, 0, &cur_v.get());
+    let hero_style = move || gift_theme_style_for(&gid_style, 0, &cur_bg.get());
     let model_label = move || {
         let v = cur_v.get();
         if v.is_empty() {
@@ -3234,7 +3371,7 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
         }
     };
     let gid_bg = gift_id;
-    let bg_label = move || upgrade_backdrop_label(&gid_bg, &cur_v.get());
+    let bg_label = move || upgrade_backdrop_label(&gid_bg, &cur_bg.get());
     let tg_cur = tg.clone();
     let cur_src = move || gift_variant_img(&tg_cur, &cur_v.get());
     let tg_prev = tg.clone();
@@ -3311,16 +3448,10 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
 fn GiftUpgradeResult(state: UpgradeDoneState) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
     let UpgradeDoneState { claim, spin } = state;
-    let UpgradeSpinState {
-        gift_id, gift_name, ..
-    } = spin;
+    let UpgradeSpinState { gift_name, .. } = spin;
     let level = claim.un.max(1);
-    let hero_variant = if claim.m.trim().is_empty() {
-        String::new()
-    } else {
-        claim.m.clone()
-    };
-    let hero_style = gift_theme_style_for(&gift_id, level, &hero_variant);
+    let claim_seed = claim_backdrop_seed(&claim);
+    let hero_style = gift_theme_style_for(&claim.id, level, &claim_seed);
     let tg = if claim.tg.trim().is_empty() {
         gift_short(&claim.id).unwrap_or("").to_string()
     } else {
@@ -3344,7 +3475,7 @@ fn GiftUpgradeResult(state: UpgradeDoneState) -> impl IntoView {
     } else {
         gift_variant_pretty(&claim.m)
     };
-    let bg_label = upgrade_backdrop_label(&gift_id, &claim.m);
+    let bg_label = upgrade_backdrop_label(&claim.id, &claim_seed);
     let sub_label = if claim.num > 0 {
         format!("Коллекционный №{}", claim.num)
     } else {
@@ -3626,6 +3757,334 @@ fn gift_market_view(
     .into_any()
 }
 
+#[component]
+fn GiftActionsCard(gid: String, claim: GiftClaim) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let me_now = ctx.me.get().unwrap_or_default();
+    let premium = ctx.state.with(|s| {
+        s.users
+            .get(&me_now)
+            .is_some_and(|user| user.prem)
+    });
+    let give_open = RwSignal::new(false);
+    let target = RwSignal::new(String::new());
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(String::new());
+    let status_busy = RwSignal::new(false);
+    let status_error = RwSignal::new(String::new());
+    let is_status = claim.ps;
+
+    let gid_give = gid.clone();
+    let give_click = move |_| {
+        if busy.get_untracked() {
+            return;
+        }
+        let Some((session, _)) = storage::load_profile() else {
+            let message =
+                "Сессия истекла. Выйдите и войдите заново по коду из бота.".to_string();
+            error.set(message.clone());
+            show_toast(ctx, message);
+            return;
+        };
+        let to = target
+            .get_untracked()
+            .trim()
+            .trim_start_matches('@')
+            .to_lowercase();
+        if to.is_empty() {
+            error.set("Укажите ник получателя".into());
+            return;
+        }
+        let me_live = ctx.me.get_untracked().unwrap_or_default();
+        if to == me_live.to_lowercase() {
+            error.set("Нельзя подарить подарок самому себе".into());
+            return;
+        }
+        let gid_live = gid_give.clone();
+        busy.set(true);
+        error.set(String::new());
+        spawn_local(async move {
+            match api_call(
+                "gift_give",
+                json!({ "session": session, "gift": gid_live.clone(), "to": to.clone() }),
+            )
+            .await
+            {
+                Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                    let to_done = value
+                        .get("to")
+                        .and_then(Value::as_str)
+                        .unwrap_or(&to)
+                        .to_string();
+                    let given = value
+                        .get("claim")
+                        .cloned()
+                        .and_then(|raw| serde_json::from_value::<GiftClaim>(raw).ok());
+                    if let Some(given) = given {
+                        apply_gift_give(ctx, &me_live, &to_done, &gid_live, &given);
+                        show_toast(ctx, format!("Подарок подарен @{to_done}"));
+                        give_open.set(false);
+                        target.set(String::new());
+                    } else {
+                        error.set("Сервер не вернул данные подарка".into());
+                    }
+                    busy.set(false);
+                }
+                Ok(value) => {
+                    busy.set(false);
+                    let message = gift_give_error_text(&value);
+                    error.set(message.clone());
+                    show_toast(ctx, message);
+                }
+                Err(message) => {
+                    busy.set(false);
+                    error.set(message.clone());
+                    show_toast(ctx, message);
+                }
+            }
+        });
+    };
+
+    let gid_status = gid.clone();
+    let status_click = move |_| {
+        if status_busy.get_untracked() || (!premium && !is_status) {
+            return;
+        }
+        let Some((session, _)) = storage::load_profile() else {
+            let message =
+                "Сессия истекла. Выйдите и войдите заново по коду из бота.".to_string();
+            status_error.set(message.clone());
+            show_toast(ctx, message);
+            return;
+        };
+        let on = !is_status;
+        let gid_live = gid_status.clone();
+        status_busy.set(true);
+        status_error.set(String::new());
+        spawn_local(async move {
+            match api_call(
+                "gift_status",
+                json!({ "session": session, "gift": gid_live.clone(), "on": on }),
+            )
+            .await
+            {
+                Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                    apply_gift_status(ctx, &gid_live, on);
+                    status_busy.set(false);
+                    show_toast(
+                        ctx,
+                        if on {
+                            "Подарок установлен в премиум-статус"
+                        } else {
+                            "Подарок убран из премиум-статуса"
+                        },
+                    );
+                }
+                Ok(value) => {
+                    status_busy.set(false);
+                    let message = gift_status_error_text(&value);
+                    status_error.set(message.clone());
+                    show_toast(ctx, message);
+                }
+                Err(message) => {
+                    status_busy.set(false);
+                    status_error.set(message.clone());
+                    show_toast(ctx, message);
+                }
+            }
+        });
+    };
+
+    let suggestions = move || {
+        let q = target
+            .get()
+            .trim()
+            .trim_start_matches('@')
+            .to_lowercase();
+        if q.is_empty() {
+            return ().into_any();
+        }
+        let me_local = ctx.me.get().unwrap_or_default();
+        let mut list: Vec<(String, String)> = ctx.state.with(|s| {
+            s.users
+                .values()
+                .filter(|u| {
+                    u.n != me_local
+                        && !u.bot
+                        && !u.del
+                        && (u.n.to_lowercase().starts_with(&q)
+                            || u.dn.to_lowercase().contains(&q))
+                })
+                .map(|u| (u.n.clone(), s.display(&u.n)))
+                .collect()
+        });
+        list.sort_by(|a, b| a.0.cmp(&b.0));
+        list.truncate(6);
+        if list.is_empty() {
+            return ().into_any();
+        }
+        view! {
+            <div class="gp-candidates">
+                {list
+                    .into_iter()
+                    .map(|(nick, display)| {
+                        let pick = nick.clone();
+                        view! {
+                            <button
+                                class="chip"
+                                type="button"
+                                on:click=move |_| target.set(pick.clone())
+                            >
+                                {format!("@{nick} · {display}")}
+                            </button>
+                        }
+                    })
+                    .collect_view()}
+            </div>
+        }
+        .into_any()
+    };
+
+    view! {
+        <div class="gft-actcard">
+            <div class="gft-acttitle">"Коллекция"</div>
+            {if !claim.gf.trim().is_empty() {
+                view! {
+                    <div class="gft-gifted">
+                        "Подарок от @" {claim.gf.clone()}
+                    </div>
+                }
+                .into_any()
+            } else {
+                ().into_any()
+            }}
+            <div class="gft-actrow">
+                <button
+                    class="btn gft-btn-ghost"
+                    type="button"
+                    disabled=move || busy.get()
+                    on:click=move |_| {
+                        give_open.update(|v| *v = !*v);
+                        error.set(String::new());
+                    }
+                >
+                    "🎁 Подарить"
+                </button>
+                <button
+                    class="btn gft-btn-buy"
+                    type="button"
+                    disabled=move || status_busy.get() || (!premium && !is_status)
+                    on:click=status_click
+                >
+                    {move || {
+                        if status_busy.get() {
+                            if is_status { "Убираю…".to_string() } else { "Устанавливаю…".to_string() }
+                        } else if is_status {
+                            "Убрать из премиум-статуса".to_string()
+                        } else {
+                            "★ В премиум-статус".to_string()
+                        }
+                    }}
+                </button>
+            </div>
+            {if !premium && !is_status {
+                view! {
+                    <div class="gft-buyhint">
+                        "Премиум-статус с подарком доступен пользователям с Premium."
+                    </div>
+                }
+                .into_any()
+            } else {
+                ().into_any()
+            }}
+            {move || {
+                if give_open.get() {
+                    view! {
+                        <div class="gft-givebox">
+                            <input
+                                class="fld gft-giveinput"
+                                maxlength="34"
+                                placeholder="@ник получателя"
+                                autocomplete="off"
+                                prop:value=move || target.get()
+                                on:input=move |ev| target.set(event_target_value(&ev))
+                            />
+                            {suggestions}
+                            <button
+                                class="btn gft-btn-buy"
+                                type="button"
+                                disabled=move || busy.get()
+                                on:click=give_click.clone()
+                            >
+                                {move || if busy.get() { "Дарю…".to_string() } else { "Передать подарок".to_string() }}
+                            </button>
+                            <div class="gft-givehint">
+                                "Подарок перейдёт получателю. Улучшение и серийный номер сохранятся."
+                            </div>
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    ().into_any()
+                }
+            }}
+            {move || {
+                let message = error.get();
+                if message.is_empty() {
+                    ().into_any()
+                } else {
+                    view! { <div class="gft-error">{message}</div> }.into_any()
+                }
+            }}
+            {move || {
+                let message = status_error.get();
+                if message.is_empty() {
+                    ().into_any()
+                } else {
+                    view! { <div class="gft-error">{message}</div> }.into_any()
+                }
+            }}
+        </div>
+    }
+}
+
+/// Компактный премиум-статус с подарком (показывается в профиле владельца).
+#[component]
+fn PremiumStatusCard(name: String) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    view! {
+        {move || {
+            let me_now = ctx.me.get().unwrap_or_default();
+            let found = ctx.state.with(|s| {
+                if s.users.get(&name).is_some_and(|user| user.del) {
+                    return None;
+                }
+                let list = if !me_now.is_empty() && name.eq_ignore_ascii_case(&me_now) {
+                    s.my_gifts.clone()
+                } else {
+                    s.claims_for(&name)
+                };
+                list.into_iter().find(|claim| claim.ps)
+            });
+            match found {
+                None => ().into_any(),
+                Some(claim) => {
+                    view! {
+                        <div class="pgift glass" title=claim.n.clone()>
+                            <div class="pgift-art">{gift_claim_stage_art(&claim)}</div>
+                            <div class="pgift-info">
+                                <b>"★ Premium-статус"</b>
+                                <span>{claim.n.clone()}</span>
+                            </div>
+                        </div>
+                    }
+                    .into_any()
+                }
+            }
+        }}
+    }
+}
+
 fn gift_detail_view(
     ctx: Ctx,
     gift: Gift,
@@ -3688,12 +4147,15 @@ fn gift_detail_view(
         .filter(|name| !name.is_empty())
         .unwrap_or_else(|| gift.n.clone());
     let art = gift_stage_art(&gift, owned_claim.as_ref());
-    let stage_variant = owned_claim.as_ref().map(|claim| claim.m.clone()).unwrap_or_default();
+    let stage_seed = owned_claim
+        .as_ref()
+        .map(claim_backdrop_seed)
+        .unwrap_or_else(|| format!("base:{}", gift.id));
     let stage_class = format!(
         "gft-stage {}",
-        gift_theme_class_for(&gift.id, level, &stage_variant)
+        gift_theme_class_for(&gift.id, level, &stage_seed)
     );
-    let stage_style = gift_theme_style_for(&gift.id, level, &stage_variant);
+    let stage_style = gift_theme_style_for(&gift.id, level, &stage_seed);
     let buy_gift = gift.clone();
     let buy_click = move |_| {
         if busy.get_untracked() {
@@ -3739,6 +4201,11 @@ fn gift_detail_view(
         });
     };
     let upgrade_gift = gift.clone();
+    let spin_bg_seed = owned_claim
+        .as_ref()
+        .map(claim_backdrop_seed)
+        .filter(|seed| !seed.trim().is_empty())
+        .unwrap_or_else(|| format!("spin:{}:{}", gift.id, now_ms() as u64));
     let upgrade_spin = UpgradeSpinState {
         gift_id: gift.id.clone(),
         tg: if gift.tg.trim().is_empty() {
@@ -3748,6 +4215,8 @@ fn gift_detail_view(
         },
         gift_name: gift.n.clone(),
         variants: variants.clone(),
+        bg_seed: spin_bg_seed,
+        landed_bg: Arc::new(std::sync::Mutex::new(String::new())),
         target: Arc::new(AtomicUsize::new(0)),
         landed: Arc::new(AtomicBool::new(false)),
     };
@@ -3784,6 +4253,12 @@ fn gift_detail_view(
                         .get("claim")
                         .cloned()
                         .and_then(|raw| serde_json::from_value::<GiftClaim>(raw).ok());
+                    if let Some(claim) = claim.as_ref() {
+                        let final_seed = claim_backdrop_seed(claim);
+                        if let Ok(mut slot) = spin_live.landed_bg.lock() {
+                            *slot = final_seed;
+                        }
+                    }
                     if let Some(target_idx) = claim
                         .as_ref()
                         .and_then(|claim| spin_live.variants.iter().position(|v| v == &claim.m))
@@ -4102,6 +4577,15 @@ fn gift_detail_view(
                     }
                 }}
             </div>
+            {owned_claim
+                .clone()
+                .map(|claim| {
+                    view! {
+                        <GiftActionsCard gid=gift.id.clone() claim=claim/>
+                    }
+                    .into_any()
+                })
+                .unwrap_or_else(|| ().into_any())}
         </div>
     }
     .into_any()
@@ -4287,11 +4771,14 @@ fn NewGroupModal(kind: String) -> impl IntoView {
             own: me_for_create.clone(),
             m: members,
             hue: hue_value.get(),
+            d: desc.get().trim().to_string(),
+            ..Default::default()
         };
         ctx.state.update(|s| {
             s.groups.insert(id.clone(), group);
             s.msgs.entry(group_key(&id)).or_default();
         });
+        crate::firebase::push_group_meta(ctx.state, ctx.me, id.clone());
         ctx.modal.set(None);
         open_chat(ctx, &id);
         show_toast(
@@ -4598,6 +5085,11 @@ fn ChatMenuModal(name: String) -> impl IntoView {
     let is_channel = ctx
         .state
         .with(|s| s.groups.get(&name).is_some_and(|g| g.k == "c"));
+    let can_leave = ctx.state.with(|s| {
+        s.groups.get(&name).is_some_and(|g| {
+            !g.is_builtin() && g.own != me && g.m.iter().any(|m| m == &me)
+        })
+    });
     let me_for_mute = me.clone();
     let me_for_clear = me.clone();
     let me_for_leave = me.clone();
@@ -4659,25 +5151,25 @@ fn ChatMenuModal(name: String) -> impl IntoView {
                 <span>"Без звука / включить"</span>
             </button>
             {if is_group {
-                view! {
-                    <button
-                        class="rw dg"
-                        on:click=move |_| {
-                            ctx.state.update(|s| {
-                                if let Some(group) = s.groups.get_mut(&chat_for_leave) {
-                                    group.m.retain(|member| member != &me_for_leave);
-                                }
-                            });
-                            ctx.open_chat.set(None);
-                            ctx.modal.set(None);
-                            show_toast(ctx, "Вы покинули чат");
-                        }
-                    >
-                        <i class="ri" style="--c:#ff453a">{icon("x", 18, false)}</i>
-                        <span>"Покинуть"</span>
-                    </button>
+                if can_leave {
+                    view! {
+                        <button
+                            class="rw dg"
+                            on:click=move |_| {
+                                leave_group(ctx, &chat_for_leave, &me_for_leave);
+                                ctx.open_chat.set(None);
+                                ctx.modal.set(None);
+                                show_toast(ctx, "Вы покинули чат");
+                            }
+                        >
+                            <i class="ri" style="--c:#ff453a">{icon("x", 18, false)}</i>
+                            <span>"Покинуть"</span>
+                        </button>
+                    }
+                    .into_any()
+                } else {
+                    ().into_any()
                 }
-                .into_any()
             } else {
                 view! {
                     <button
@@ -4702,6 +5194,824 @@ fn ChatMenuModal(name: String) -> impl IntoView {
                         <i class="ri" style="--c:#ff453a">{icon("trash", 18, false)}</i>
                         <span>"Очистить историю"</span>
                     </button>
+                }
+                .into_any()
+            }}
+        </div>
+    }
+}
+
+/* --------------------- группы, каналы и теги ---------------------- */
+
+fn normalize_chat_tag(raw: &str) -> String {
+    raw.trim()
+        .trim_start_matches('#')
+        .chars()
+        .filter(|ch| !ch.is_control())
+        .take(20)
+        .collect::<String>()
+        .trim()
+        .to_string()
+}
+
+fn leave_group(ctx: Ctx, gid: &str, me: &str) {
+    let mut changed = false;
+    ctx.state.update(|s| {
+        if let Some(group) = s.groups.get_mut(gid) {
+            if group.is_builtin() || group.own == me {
+                return;
+            }
+            let before = group.m.len();
+            group.m.retain(|member| member != me);
+            group.adm.remove(me);
+            group.tags.remove(me);
+            group.left = true;
+            changed = group.m.len() != before;
+        }
+    });
+    if changed {
+        crate::firebase::push_group_meta(ctx.state, ctx.me, gid.to_string());
+    }
+}
+
+fn save_group_tag(
+    ctx: Ctx,
+    gid: &str,
+    nick: &str,
+    raw: &str,
+    edit_tag: RwSignal<Option<String>>,
+) {
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    let tag = normalize_chat_tag(raw);
+    let allowed = ctx.state.with_untracked(|s| {
+        s.groups.get(gid).is_some_and(|group| {
+            let target = group.m.iter().any(|member| member == nick);
+            target && (nick == me || group.own == me)
+        })
+    });
+    if !allowed {
+        show_toast(ctx, "Недостаточно прав для изменения тега");
+        return;
+    }
+    let stored = tag.clone();
+    ctx.state.update(|s| {
+        if let Some(group) = s.groups.get_mut(gid) {
+            if stored.is_empty() {
+                group.tags.remove(nick);
+            } else {
+                group.tags.insert(nick.to_string(), stored.clone());
+            }
+        }
+    });
+    crate::firebase::push_group_tags(
+        ctx.state,
+        ctx.me,
+        gid.to_string(),
+        nick.to_string(),
+        stored,
+    );
+    edit_tag.set(None);
+    show_toast(ctx, if tag.is_empty() { "Тег снят" } else { "Тег сохранён" });
+}
+
+fn set_group_admin(ctx: Ctx, gid: &str, nick: &str, make_admin: bool) {
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    let mut changed = false;
+    ctx.state.update(|s| {
+        if let Some(group) = s.groups.get_mut(gid) {
+            if group.own != me || nick == group.own || !group.m.iter().any(|m| m == nick) {
+                return;
+            }
+            if make_admin {
+                group.adm.insert(nick.to_string(), AdminRights::default());
+            } else {
+                group.adm.remove(nick);
+            }
+            changed = true;
+        }
+    });
+    if changed {
+        crate::firebase::push_group_meta(ctx.state, ctx.me, gid.to_string());
+        show_toast(
+            ctx,
+            if make_admin {
+                "Назначен администратором"
+            } else {
+                "Снят с должности администратора"
+            },
+        );
+    } else {
+        show_toast(ctx, "Недостаточно прав");
+    }
+}
+
+fn toggle_group_right(ctx: Ctx, gid: &str, nick: &str, kind: &'static str) {
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    let mut changed = false;
+    ctx.state.update(|s| {
+        if let Some(group) = s.groups.get_mut(gid) {
+            if group.own != me || nick == group.own {
+                return;
+            }
+            if let Some(rights) = group.adm.get_mut(nick) {
+                match kind {
+                    "edit" => rights.edit = !rights.edit,
+                    "delete" => rights.delete = !rights.delete,
+                    "invite" => rights.invite = !rights.invite,
+                    "pin" => rights.pin = !rights.pin,
+                    "post" => rights.post = !rights.post,
+                    _ => {}
+                }
+                changed = true;
+            }
+        }
+    });
+    if changed {
+        crate::firebase::push_group_meta(ctx.state, ctx.me, gid.to_string());
+    }
+}
+
+fn add_group_member(ctx: Ctx, gid: &str, nick: &str) {
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    let mut changed = false;
+    ctx.state.update(|s| {
+        if let Some(group) = s.groups.get_mut(gid) {
+            let allowed = group.can_invite(&me) && (!group.is_builtin() || group.own == me);
+            if !allowed || group.m.iter().any(|m| m == nick) {
+                return;
+            }
+            group.m.push(nick.to_string());
+            changed = true;
+        }
+    });
+    if changed {
+        crate::firebase::push_group_meta(ctx.state, ctx.me, gid.to_string());
+        show_toast(ctx, "Участник добавлен");
+    } else {
+        show_toast(ctx, "Недостаточно прав");
+    }
+}
+
+fn remove_group_member(ctx: Ctx, gid: &str, nick: &str) {
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    let mut changed = false;
+    ctx.state.update(|s| {
+        if let Some(group) = s.groups.get_mut(gid) {
+            let allowed = group.own == me || (group.can_invite(&me) && !group.is_builtin());
+            if !allowed
+                || group.is_builtin()
+                || nick == group.own
+                || nick == me
+                || !group.m.iter().any(|m| m == nick)
+            {
+                return;
+            }
+            group.m.retain(|m| m != nick);
+            group.adm.remove(nick);
+            group.tags.remove(nick);
+            changed = true;
+        }
+    });
+    if changed {
+        crate::firebase::push_group_meta(ctx.state, ctx.me, gid.to_string());
+        show_toast(ctx, "Участник исключён");
+    } else {
+        show_toast(ctx, "Недостаточно прав");
+    }
+}
+
+fn save_group_desc(ctx: Ctx, gid: &str, raw: &str, edit_desc: RwSignal<bool>) {
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    let desc: String = raw.trim().chars().take(200).collect();
+    let mut changed = false;
+    ctx.state.update(|s| {
+        if let Some(group) = s.groups.get_mut(gid) {
+            if !group.can_edit_info(&me) {
+                return;
+            }
+            group.d = desc;
+            changed = true;
+        }
+    });
+    if changed {
+        crate::firebase::push_group_meta(ctx.state, ctx.me, gid.to_string());
+        edit_desc.set(false);
+        show_toast(ctx, "Описание обновлено");
+    } else {
+        show_toast(ctx, "Недостаточно прав");
+    }
+}
+
+fn group_tag_editor(
+    ctx: Ctx,
+    gid: &str,
+    nick: &str,
+    edit_tag: RwSignal<Option<String>>,
+    tag_draft: RwSignal<String>,
+) -> AnyView {
+    let gid_save = gid.to_string();
+    let nick_save = nick.to_string();
+    let gid_clear = gid.to_string();
+    let nick_clear = nick.to_string();
+    view! {
+        <div class="gp-edit">
+            <input
+                class="fld gp-input"
+                maxlength="20"
+                placeholder="Тег в чате (до 20 символов)"
+                autocomplete="off"
+                prop:value=move || tag_draft.get()
+                on:input=move |ev| tag_draft.set(event_target_value(&ev))
+            />
+            <div class="gp-edit-btns">
+                <button
+                    class="chip on"
+                    type="button"
+                    on:click=move |_| {
+                        save_group_tag(
+                            ctx,
+                            &gid_save,
+                            &nick_save,
+                            &tag_draft.get_untracked(),
+                            edit_tag,
+                        );
+                    }
+                >
+                    "Сохранить"
+                </button>
+                <button
+                    class="chip"
+                    type="button"
+                    on:click=move |_| {
+                        save_group_tag(ctx, &gid_clear, &nick_clear, "", edit_tag);
+                    }
+                >
+                    "Снять"
+                </button>
+                <button
+                    class="chip"
+                    type="button"
+                    on:click=move |_| edit_tag.set(None)
+                >
+                    "Отмена"
+                </button>
+            </div>
+        </div>
+    }
+    .into_any()
+}
+
+#[component]
+fn GroupProfileModal(name: String) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let gid = name.clone();
+    let edit_tag = RwSignal::new(None::<String>);
+    let tag_draft = RwSignal::new(String::new());
+    let edit_desc = RwSignal::new(false);
+    let desc_draft = RwSignal::new(String::new());
+    let add_open = RwSignal::new(false);
+    let title_initial = ctx.state.with(|s| {
+        s.groups
+            .get(&name)
+            .map(|group| if group.is_channel() { "Канал" } else { "Группа" })
+            .unwrap_or("Чат")
+    });
+
+    view! {
+        <div class="mp gp">
+            <div class="mh">
+                <h2>{title_initial}</h2>
+                <button class="ib" aria-label="Закрыть" on:click=move |_| ctx.modal.set(None)>
+                    {icon("x", 18, false)}
+                </button>
+            </div>
+            {move || {
+                let Some(group) = ctx.state.with(|s| s.groups.get(&gid).cloned()) else {
+                    return view! { <p class="mut2">"Чат не найден"</p> }.into_any();
+                };
+                let me_now = ctx.me.get_untracked().unwrap_or_default();
+                let channel = group.is_channel();
+                let builtin = group.is_builtin();
+                let owner = group.own.clone();
+                let is_owner = me_now == owner;
+                let can_edit_info = group.can_edit_info(&me_now);
+                let can_invite = group.can_invite(&me_now) && (!builtin || is_owner);
+                let is_member = group.m.iter().any(|m| m == &me_now);
+                let member_count = group.m.len();
+                let role_line = format!(
+                    "{} · {}",
+                    if channel { "канал" } else { "группа" },
+                    plural(
+                        member_count,
+                        if channel { "подписчик" } else { "участник" },
+                        if channel { "подписчика" } else { "участника" },
+                        if channel { "подписчиков" } else { "участников" },
+                    )
+                );
+                let owner_name = ctx.state.with(|s| s.display(&owner));
+                let desc_text = if group.d.trim().is_empty() {
+                    "Описание пока не добавлено.".to_string()
+                } else {
+                    group.d.clone()
+                };
+                let own_tag = group.tag_for(&me_now).unwrap_or("").to_string();
+
+                let mut members: Vec<(String, String)> = group
+                    .m
+                    .iter()
+                    .map(|nick| (nick.clone(), ctx.state.with(|s| s.display(nick))))
+                    .collect();
+                members.sort_by(|a, b| {
+                    let rank_a = if a.0 == owner {
+                        0
+                    } else if group.adm.contains_key(&a.0) {
+                        1
+                    } else {
+                        2
+                    };
+                    let rank_b = if b.0 == owner {
+                        0
+                    } else if group.adm.contains_key(&b.0) {
+                        1
+                    } else {
+                        2
+                    };
+                    (rank_a, a.1.to_lowercase()).cmp(&(rank_b, b.1.to_lowercase()))
+                });
+                let candidates: Vec<String> = if can_invite {
+                    let mut names: Vec<String> = ctx
+                        .state
+                        .with(|s| {
+                            s.users
+                                .values()
+                                .filter(|user| {
+                                    !user.bot
+                                        && !user.del
+                                        && !group.m.iter().any(|m| m == &user.n)
+                                })
+                                .map(|user| user.n.clone())
+                                .collect()
+                        });
+                    names.sort();
+                    names
+                } else {
+                    Vec::new()
+                };
+
+                let members_view = members
+                    .iter()
+                    .map(|(nick, display)| {
+                        let nick = nick.clone();
+                        let display = display.clone();
+                        let tagged = group.tag_for(&nick).map(str::to_string);
+                        let is_member_owner = nick == owner;
+                        let is_admin = group.adm.contains_key(&nick);
+                        let can_edit_tag = me_now == owner || nick == me_now;
+                        let can_remove = is_owner
+                            && !builtin
+                            && !is_member_owner
+                            && nick != me_now;
+                        let can_remove_admin = !is_owner
+                            && !builtin
+                            && group.can_invite(&me_now)
+                            && !is_member_owner
+                            && nick != me_now;
+                        let nick_edit = nick.clone();
+                        let current_tag = tagged.clone().unwrap_or_default();
+                        let nick_admin = nick.clone();
+                        let nick_remove = nick.clone();
+                        let gid_admin_down = gid.clone();
+                        let gid_admin_up = gid.clone();
+                        let gid_remove = gid.clone();
+                        let editing = nick != me_now
+                            && edit_tag.get().as_deref() == Some(nick.as_str());
+                        let show_editor = if editing {
+                            group_tag_editor(ctx, &gid, &nick, edit_tag, tag_draft)
+                        } else {
+                            ().into_any()
+                        };
+                        view! {
+                            <div class="gp-item">
+                                <div class="gp-row">
+                                    <Ava name=nick.clone() size=36/>
+                                    <div class="gp-info">
+                                        <b>
+                                            {display}
+                                            {if let Some(tag) = tagged.clone() {
+                                                view! { <span class="gtag">{tag}</span> }.into_any()
+                                            } else {
+                                                ().into_any()
+                                            }}
+                                            {if is_member_owner {
+                                                view! { <span class="gp-badge own">"владелец"</span> }.into_any()
+                                            } else if is_admin {
+                                                view! { <span class="gp-badge">"админ"</span> }.into_any()
+                                            } else {
+                                                ().into_any()
+                                            }}
+                                        </b>
+                                        <small>"@"{nick.clone()}</small>
+                                    </div>
+                                    <div class="gp-actions">
+                                        {if can_edit_tag {
+                                            view! {
+                                                <button
+                                                    class="gp-btn"
+                                                    type="button"
+                                                    title="Изменить тег"
+                                                    on:click=move |_| {
+                                                        tag_draft.set(current_tag.clone());
+                                                        edit_tag.set(Some(nick_edit.clone()));
+                                                    }
+                                                >
+                                                    "Тег"
+                                                </button>
+                                            }
+                                            .into_any()
+                                        } else {
+                                            ().into_any()
+                                        }}
+                                        {if is_owner && !is_member_owner {
+                                            if is_admin {
+                                                view! {
+                                                    <button
+                                                        class="gp-btn"
+                                                        type="button"
+                                                        on:click=move |_| {
+                                                            set_group_admin(ctx, &gid_admin_down, &nick_admin, false)
+                                                        }
+                                                    >
+                                                        "Снять"
+                                                    </button>
+                                                }
+                                                .into_any()
+                                            } else {
+                                                view! {
+                                                    <button
+                                                        class="gp-btn"
+                                                        type="button"
+                                                        on:click=move |_| {
+                                                            set_group_admin(ctx, &gid_admin_up, &nick_admin, true)
+                                                        }
+                                                    >
+                                                        "Админ"
+                                                    </button>
+                                                }
+                                                .into_any()
+                                            }
+                                        } else {
+                                            ().into_any()
+                                        }}
+                                        {if can_remove || can_remove_admin {
+                                            view! {
+                                                <button
+                                                    class="gp-btn dg"
+                                                    type="button"
+                                                    on:click=move |_| {
+                                                        remove_group_member(ctx, &gid_remove, &nick_remove)
+                                                    }
+                                                >
+                                                    "Исключить"
+                                                </button>
+                                            }
+                                            .into_any()
+                                        } else {
+                                            ().into_any()
+                                        }}
+                                    </div>
+                                </div>
+                                {show_editor}
+                            </div>
+                        }
+                    })
+                    .collect_view();
+
+                let admin_rows: Vec<(String, String, bool)> = members
+                    .iter()
+                    .filter(|(nick, _)| nick == &owner || group.adm.contains_key(nick))
+                    .map(|(nick, display)| {
+                        (nick.clone(), display.clone(), nick == &owner)
+                    })
+                    .collect();
+                let admins_view = admin_rows
+                    .iter()
+                    .map(|(nick, display, is_member_owner)| {
+                        let nick = nick.clone();
+                        let display = display.clone();
+                        let is_member_owner = *is_member_owner;
+                        let rights = group.rights_for(&nick);
+                        let tag = group.tag_for(&nick).map(str::to_string);
+                        let mut chips: Vec<AnyView> = Vec::new();
+                        if is_member_owner {
+                            chips.push(
+                                view! { <span class="gp-right on">"все права"</span> }.into_any(),
+                            );
+                        } else {
+                            let mut specs: Vec<(&'static str, &'static str, bool)> = vec![
+                                ("edit", "Профиль", rights.edit),
+                                ("delete", "Удаление", rights.delete),
+                                ("invite", "Приглашения", rights.invite),
+                                ("pin", "Закрепление", rights.pin),
+                            ];
+                            if channel {
+                                specs.push(("post", "Публикация", rights.post));
+                            }
+                            for (kind, label, enabled) in specs {
+                                let nick_right = nick.clone();
+                                let gid_right = gid.clone();
+                                let class = if enabled { "gp-right on" } else { "gp-right" };
+                                chips.push(
+                                    view! {
+                                        <button
+                                            class=class
+                                            type="button"
+                                            disabled=!is_owner
+                                            on:click=move |_| {
+                                                toggle_group_right(ctx, &gid_right, &nick_right, kind)
+                                            }
+                                        >
+                                            {label}
+                                        </button>
+                                    }
+                                    .into_any(),
+                                );
+                            }
+                        }
+                        let nick_demote = nick.clone();
+                        let gid_demote = gid.clone();
+                        view! {
+                            <div class="gp-row">
+                                <Ava name=nick.clone() size=36/>
+                                <div class="gp-info">
+                                    <b>
+                                        {display}
+                                        {if let Some(tag) = tag {
+                                            view! { <span class="gtag">{tag}</span> }.into_any()
+                                        } else {
+                                            ().into_any()
+                                        }}
+                                        <span class="gp-badge own">
+                                            {if is_member_owner { "владелец" } else { "админ" }}
+                                        </span>
+                                    </b>
+                                    <div class="gp-rights">{chips.collect_view()}</div>
+                                </div>
+                                {if is_owner && !is_member_owner {
+                                    view! {
+                                        <div class="gp-actions">
+                                            <button
+                                                class="gp-btn"
+                                                type="button"
+                                                on:click=move |_| {
+                                                    set_group_admin(ctx, &gid_demote, &nick_demote, false)
+                                                }
+                                            >
+                                                "Снять"
+                                            </button>
+                                        </div>
+                                    }
+                                    .into_any()
+                                } else {
+                                    ().into_any()
+                                }}
+                            </div>
+                        }
+                    })
+                    .collect_view();
+
+                let add_view = if can_invite && !candidates.is_empty() {
+                    if add_open.get() {
+                        view! {
+                            <div class="gp-candidates">
+                                {candidates
+                                    .iter()
+                                    .map(|candidate| {
+                                        let value = candidate.clone();
+                                        let display = ctx.state.with(|s| s.display(&value));
+                                        let nick_add = value.clone();
+                                        let gid_add = gid.clone();
+                                        view! {
+                                            <button
+                                                class="chip"
+                                                type="button"
+                                                on:click=move |_| {
+                                                    add_group_member(ctx, &gid_add, &nick_add);
+                                                    add_open.set(false);
+                                                }
+                                            >
+                                                "+ "{display}
+                                            </button>
+                                        }
+                                    })
+                                    .collect_view()}
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        view! {
+                            <button
+                                class="gp-link"
+                                type="button"
+                                on:click=move |_| add_open.set(true)
+                            >
+                                "Добавить участника"
+                            </button>
+                        }
+                        .into_any()
+                    }
+                } else {
+                    ().into_any()
+                };
+
+                let desc_editor = if edit_desc.get() {
+                    let gid_save = gid.clone();
+                    view! {
+                        <div class="gp-edit">
+                            <textarea
+                                class="fld gp-input"
+                                rows="2"
+                                maxlength="200"
+                                placeholder="Описание группы или канала"
+                                prop:value=move || desc_draft.get()
+                                on:input=move |ev| desc_draft.set(event_target_value(&ev))
+                            ></textarea>
+                            <div class="gp-edit-btns">
+                                <button
+                                    class="chip on"
+                                    type="button"
+                                    on:click=move |_| {
+                                        save_group_desc(
+                                            ctx,
+                                            &gid_save,
+                                            &desc_draft.get_untracked(),
+                                            edit_desc,
+                                        );
+                                    }
+                                >
+                                    "Сохранить"
+                                </button>
+                                <button
+                                    class="chip"
+                                    type="button"
+                                    on:click=move |_| edit_desc.set(false)
+                                >
+                                    "Отмена"
+                                </button>
+                            </div>
+                        </div>
+                    }
+                    .into_any()
+                } else {
+                    ().into_any()
+                };
+
+                let own_tag_view = if edit_tag.get().as_deref() == Some(me_now.as_str()) {
+                    group_tag_editor(ctx, &gid, &me_now, edit_tag, tag_draft)
+                } else {
+                    let own_tag_click = own_tag.clone();
+                    let me_click = me_now.clone();
+                    view! {
+                        <div class="gp-tagrow">
+                            {if own_tag.is_empty() {
+                                view! { <span class="mut2">"Без тега"</span> }.into_any()
+                            } else {
+                                view! { <span class="gtag">{own_tag.clone()}</span> }.into_any()
+                            }}
+                            {if is_member {
+                                view! {
+                                    <button
+                                        class="chip"
+                                        type="button"
+                                        on:click=move |_| {
+                                            tag_draft.set(own_tag_click.clone());
+                                            edit_tag.set(Some(me_click.clone()));
+                                        }
+                                    >
+                                        "Изменить"
+                                    </button>
+                                }
+                                .into_any()
+                            } else {
+                                ().into_any()
+                            }}
+                        </div>
+                    }
+                    .into_any()
+                };
+
+                let leave_view = if !builtin && is_member && me_now != owner {
+                    let gid_leave = gid.clone();
+                    let me_leave = me_now.clone();
+                    view! {
+                        <button
+                            class="rw dg gp-leave"
+                            type="button"
+                            on:click=move |_| {
+                                leave_group(ctx, &gid_leave, &me_leave);
+                                ctx.open_chat.set(None);
+                                ctx.modal.set(None);
+                                show_toast(
+                                    ctx,
+                                    if channel {
+                                        "Вы отписались от канала"
+                                    } else {
+                                        "Вы покинули группу"
+                                    },
+                                );
+                            }
+                        >
+                            <i class="ri" style="--c:#ff453a">{icon("x", 18, false)}</i>
+                            <span>
+                                {if channel { "Покинуть канал" } else { "Покинуть группу" }}
+                            </span>
+                        </button>
+                    }
+                    .into_any()
+                } else {
+                    ().into_any()
+                };
+
+                view! {
+                    <div class="gp-head">
+                        <Ava name=gid.clone() size=64/>
+                        <div class="gp-head-info">
+                            <b class="gp-title">{group.dn.clone()}</b>
+                            <small>
+                                {role_line.clone()}
+                                {if builtin { " · официальный" } else { "" }}
+                            </small>
+                            <small class="gp-owner">"Владелец: "{owner_name.clone()}</small>
+                        </div>
+                    </div>
+                    <p class="gp-desc">{desc_text}</p>
+                    {if can_edit_info && !edit_desc.get() {
+                        view! {
+                            <button
+                                class="gp-link"
+                                type="button"
+                                on:click=move |_| {
+                                    desc_draft.set(group.d.clone());
+                                    edit_desc.set(true);
+                                }
+                            >
+                                "Изменить описание"
+                            </button>
+                        }
+                        .into_any()
+                    } else {
+                        ().into_any()
+                    }}
+                    {desc_editor}
+
+                    <div class="gp-sec">
+                        <h5>"Мой тег в чате"</h5>
+                        {own_tag_view}
+                        <small class="gp-hint">
+                            "Тег виден рядом с вашим именем в сообщениях этого чата."
+                        </small>
+                    </div>
+
+                    <div class="gp-sec">
+                        <h5>
+                            {if channel { "Администраторы канала" } else { "Администраторы" }}
+                        </h5>
+                        <div class="gp-list">{admins_view}</div>
+                        {if is_owner {
+                            view! {
+                                <small class="gp-hint">
+                                    "Нажмите на право, чтобы включить или выключить его для администратора."
+                                </small>
+                            }
+                            .into_any()
+                        } else {
+                            ().into_any()
+                        }}
+                    </div>
+
+                    <div class="gp-sec">
+                        <h5>
+                            {if channel {
+                                format!("Подписчики · {}", group.m.len())
+                            } else {
+                                format!("Участники · {}", group.m.len())
+                            }}
+                        </h5>
+                        {add_view}
+                        <div class="gp-list">{members_view}</div>
+                    </div>
+                    {leave_view}
                 }
                 .into_any()
             }}
@@ -4825,6 +6135,7 @@ fn ProfileModal(name: String) -> impl IntoView {
                         ().into_any()
                     }}
                 </div>
+                <PremiumStatusCard name=name.clone()/>
                 <div class="pacts">
                     {if deleted {
                         view! {

@@ -761,6 +761,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
         n: gift.n || id,
         img: gift.img || '',
         ts: Date.now(),
+        bg: tgBackdropSeed(),
       };
       if (isTg) {
         claim.tg = gift.tg;
@@ -768,6 +769,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
         claim.tgs = gift.base || ('tgs/by_name/' + gift.tg + '.tgs');
         claim.up = 0;
         claim.un = 0;
+        claim.num = 0;
       }
       await fbPut(claimPath, claim);
       if (isTg) await fbPatch('gifts/' + id, { left: Math.max(0, tgLeft(gift) - 1) });
@@ -802,6 +804,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
   function tgGiftId(g) { return 'tg_' + g.id; }
   function tgBasePath(g) { return 'tgs/by_name/' + g.id + '.tgs'; }
   function tgVariantPath(g, variant) { return 'models/' + g.id + '/' + variant + '.tgs'; }
+  function tgBackdropSeed() { return String(Math.floor(Math.random() * 900000) + 100000); }
   function tgPretty(variant) {
     return String(variant || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim().replace(/^./, c => c.toUpperCase());
   }
@@ -1133,6 +1136,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
           up: 0,
           un: 0,
           num: 0,
+          bg: tgBackdropSeed(),
         });
         await fbPatch('gifts/' + gid, { left: Math.max(0, tgLeft(cur) - 1) });
         toast(`Выдан базовый подарок @${nick}: ${g.n}`);
@@ -1165,6 +1169,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
           up: 1,
           un: 1,
           num: serial,
+          bg: tgBackdropSeed(),
           n: `${g.n} · ${tgPretty(variant)}`,
           ts: Date.now(),
         });

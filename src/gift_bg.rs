@@ -84,7 +84,7 @@ fn list_for(id: &str) -> &'static [&'static str] {
         "restless_jar" => &["gifts/bg/restless_jar_1.svg", "gifts/bg/restless_jar_2.svg", "gifts/bg/restless_jar_3.svg", "gifts/bg/restless_jar_4.svg"],
         "sakura_flower" => &["gifts/bg/sakura_flower_1.svg", "gifts/bg/sakura_flower_2.svg", "gifts/bg/sakura_flower_3.svg", "gifts/bg/sakura_flower_4.svg"],
         "santa_hat" => &["gifts/bg/santa_hat_1.svg", "gifts/bg/santa_hat_2.svg", "gifts/bg/santa_hat_3.svg", "gifts/bg/santa_hat_4.svg"],
-        "scared_cat" => &["gifts/bg/scared_cat_1.svg", "gifts/bg/scared_cat_2.svg", "gifts/bg/scared_cat_3.svg", "gifts/bg/scared_cat_4.svg", "gifts/bg/scared_cat_5.svg", "gifts/bg/scared_cat_6.svg"],
+        "scared_cat" => &["gifts/bg/scared_cat_1.svg", "gifts/bg/scared_cat_2.svg", "gifts/bg/scared_cat_3.svg", "gifts/bg/scared_cat_4.svg", "gifts/bg/scared_cat_5.svg", "gifts/bg/scared_cat_6.svg", "gifts/bg/scared_cat_7.svg", "gifts/bg/scared_cat_8.svg", "gifts/bg/scared_cat_9.svg", "gifts/bg/scared_cat_10.svg", "gifts/bg/scared_cat_11.svg", "gifts/bg/scared_cat_12.svg", "gifts/bg/scared_cat_13.svg", "gifts/bg/scared_cat_14.svg", "gifts/bg/scared_cat_15.svg", "gifts/bg/scared_cat_16.svg", "gifts/bg/scared_cat_17.svg", "gifts/bg/scared_cat_18.svg", "gifts/bg/scared_cat_19.svg", "gifts/bg/scared_cat_20.svg", "gifts/bg/scared_cat_21.svg", "gifts/bg/scared_cat_22.svg", "gifts/bg/scared_cat_23.svg", "gifts/bg/scared_cat_24.svg", "gifts/bg/scared_cat_25.svg", "gifts/bg/scared_cat_26.svg", "gifts/bg/scared_cat_27.svg", "gifts/bg/scared_cat_28.svg", "gifts/bg/scared_cat_29.svg", "gifts/bg/scared_cat_30.svg", "gifts/bg/scared_cat_31.svg", "gifts/bg/scared_cat_32.svg", "gifts/bg/scared_cat_33.svg", "gifts/bg/scared_cat_34.svg", "gifts/bg/scared_cat_35.svg", "gifts/bg/scared_cat_36.svg", "gifts/bg/scared_cat_37.svg", "gifts/bg/scared_cat_38.svg", "gifts/bg/scared_cat_39.svg", "gifts/bg/scared_cat_40.svg", "gifts/bg/scared_cat_41.svg", "gifts/bg/scared_cat_42.svg", "gifts/bg/scared_cat_43.svg", "gifts/bg/scared_cat_44.svg", "gifts/bg/scared_cat_45.svg", "gifts/bg/scared_cat_46.svg", "gifts/bg/scared_cat_47.svg", "gifts/bg/scared_cat_48.svg", "gifts/bg/scared_cat_49.svg", "gifts/bg/scared_cat_50.svg", "gifts/bg/scared_cat_51.svg", "gifts/bg/scared_cat_52.svg", "gifts/bg/scared_cat_53.svg", "gifts/bg/scared_cat_54.svg", "gifts/bg/scared_cat_55.svg", "gifts/bg/scared_cat_56.svg", "gifts/bg/scared_cat_57.svg", "gifts/bg/scared_cat_58.svg", "gifts/bg/scared_cat_59.svg", "gifts/bg/scared_cat_60.svg", "gifts/bg/scared_cat_61.svg", "gifts/bg/scared_cat_62.svg", "gifts/bg/scared_cat_63.svg", "gifts/bg/scared_cat_64.svg", "gifts/bg/scared_cat_65.svg", "gifts/bg/scared_cat_66.svg", "gifts/bg/scared_cat_67.svg", "gifts/bg/scared_cat_68.svg", "gifts/bg/scared_cat_69.svg", "gifts/bg/scared_cat_70.svg", "gifts/bg/scared_cat_71.svg", "gifts/bg/scared_cat_72.svg", "gifts/bg/scared_cat_73.svg", "gifts/bg/scared_cat_74.svg", "gifts/bg/scared_cat_75.svg", "gifts/bg/scared_cat_76.svg", "gifts/bg/scared_cat_77.svg", "gifts/bg/scared_cat_78.svg", "gifts/bg/scared_cat_79.svg", "gifts/bg/scared_cat_80.svg", "gifts/bg/scared_cat_81.svg", "gifts/bg/scared_cat_82.svg", "gifts/bg/scared_cat_83.svg", "gifts/bg/scared_cat_84.svg", "gifts/bg/scared_cat_85.svg", "gifts/bg/scared_cat_86.svg", "gifts/bg/scared_cat_87.svg", "gifts/bg/scared_cat_88.svg", "gifts/bg/scared_cat_89.svg", "gifts/bg/scared_cat_90.svg", "gifts/bg/scared_cat_91.svg", "gifts/bg/scared_cat_92.svg", "gifts/bg/scared_cat_93.svg", "gifts/bg/scared_cat_94.svg", "gifts/bg/scared_cat_95.svg", "gifts/bg/scared_cat_96.svg", "gifts/bg/scared_cat_97.svg", "gifts/bg/scared_cat_98.svg", "gifts/bg/scared_cat_99.svg", "gifts/bg/scared_cat_100.svg", "gifts/bg/scared_cat_101.svg", "gifts/bg/scared_cat_102.svg", "gifts/bg/scared_cat_103.svg", "gifts/bg/scared_cat_104.svg", "gifts/bg/scared_cat_105.svg", "gifts/bg/scared_cat_106.svg", "gifts/bg/scared_cat_107.svg", "gifts/bg/scared_cat_108.svg", "gifts/bg/scared_cat_109.svg", "gifts/bg/scared_cat_110.svg", "gifts/bg/scared_cat_111.svg", "gifts/bg/scared_cat_115.svg", "gifts/bg/scared_cat_116.svg", "gifts/bg/scared_cat_117.svg", "gifts/bg/scared_cat_118.svg", "gifts/bg/scared_cat_119.svg", "gifts/bg/scared_cat_120.svg", "gifts/bg/scared_cat_121.svg", "gifts/bg/scared_cat_122.svg", "gifts/bg/scared_cat_123.svg", "gifts/bg/scared_cat_124.svg", "gifts/bg/scared_cat_125.svg", "gifts/bg/scared_cat_126.svg", "gifts/bg/scared_cat_127.svg", "gifts/bg/scared_cat_128.svg", "gifts/bg/scared_cat_129.svg", "gifts/bg/scared_cat_130.svg", "gifts/bg/scared_cat_131.svg", "gifts/bg/scared_cat_132.svg", "gifts/bg/scared_cat_133.svg", "gifts/bg/scared_cat_134.svg", "gifts/bg/scared_cat_135.svg", "gifts/bg/scared_cat_136.svg", "gifts/bg/scared_cat_137.svg", "gifts/bg/scared_cat_138.svg", "gifts/bg/scared_cat_139.svg", "gifts/bg/scared_cat_140.svg", "gifts/bg/scared_cat_141.svg", "gifts/bg/scared_cat_142.svg", "gifts/bg/scared_cat_143.svg", "gifts/bg/scared_cat_144.svg", "gifts/bg/scared_cat_145.svg", "gifts/bg/scared_cat_146.svg", "gifts/bg/scared_cat_147.svg", "gifts/bg/scared_cat_148.svg", "gifts/bg/scared_cat_149.svg", "gifts/bg/scared_cat_150.svg", "gifts/bg/scared_cat_151.svg", "gifts/bg/scared_cat_152.svg", "gifts/bg/scared_cat_153.svg", "gifts/bg/scared_cat_154.svg", "gifts/bg/scared_cat_155.svg", "gifts/bg/scared_cat_156.svg", "gifts/bg/scared_cat_157.svg", "gifts/bg/scared_cat_158.svg", "gifts/bg/scared_cat_159.svg", "gifts/bg/scared_cat_160.svg", "gifts/bg/scared_cat_161.svg", "gifts/bg/scared_cat_162.svg", "gifts/bg/scared_cat_163.svg", "gifts/bg/scared_cat_164.svg", "gifts/bg/scared_cat_165.svg", "gifts/bg/scared_cat_166.svg", "gifts/bg/scared_cat_167.svg", "gifts/bg/scared_cat_168.svg", "gifts/bg/scared_cat_169.svg", "gifts/bg/scared_cat_170.svg", "gifts/bg/scared_cat_171.svg", "gifts/bg/scared_cat_172.svg", "gifts/bg/scared_cat_173.svg", "gifts/bg/scared_cat_174.svg", "gifts/bg/scared_cat_175.svg", "gifts/bg/scared_cat_176.svg", "gifts/bg/scared_cat_177.svg", "gifts/bg/scared_cat_178.svg", "gifts/bg/scared_cat_179.svg", "gifts/bg/scared_cat_180.svg", "gifts/bg/scared_cat_181.svg", "gifts/bg/scared_cat_182.svg", "gifts/bg/scared_cat_183.svg", "gifts/bg/scared_cat_184.svg", "gifts/bg/scared_cat_185.svg", "gifts/bg/scared_cat_186.svg", "gifts/bg/scared_cat_187.svg", "gifts/bg/scared_cat_188.svg", "gifts/bg/scared_cat_189.svg", "gifts/bg/scared_cat_190.svg", "gifts/bg/scared_cat_191.svg", "gifts/bg/scared_cat_192.svg", "gifts/bg/scared_cat_193.svg", "gifts/bg/scared_cat_194.svg", "gifts/bg/scared_cat_195.svg", "gifts/bg/scared_cat_196.svg", "gifts/bg/scared_cat_197.svg", "gifts/bg/scared_cat_198.svg", "gifts/bg/scared_cat_199.svg", "gifts/bg/scared_cat_200.svg"],
         "sharp_tongue" => &["gifts/bg/sharp_tongue_1.svg", "gifts/bg/sharp_tongue_2.svg", "gifts/bg/sharp_tongue_3.svg", "gifts/bg/sharp_tongue_4.svg"],
         "signet_ring" => &["gifts/bg/signet_ring_1.svg", "gifts/bg/signet_ring_2.svg", "gifts/bg/signet_ring_3.svg", "gifts/bg/signet_ring_4.svg"],
         "skull_flower" => &["gifts/bg/skull_flower_1.svg", "gifts/bg/skull_flower_2.svg", "gifts/bg/skull_flower_3.svg", "gifts/bg/skull_flower_4.svg"],
@@ -123,86 +123,149 @@ fn list_for(id: &str) -> &'static [&'static str] {
     }
 }
 
-/// Фон выбирается по уровню улучшения: каждый уровень получает свой
-/// настоящий backdrop/pattern из Telegram, затем набор зацикливается.
-pub fn background_for(id: &str, level: i64) -> Option<&'static str> {
+/// Стабильный seed для фона, не зависящий от модели подарка.
+pub fn claim_seed(id: &str, tg: &str, ts: f64, num: i64) -> String {
+    format!("{}:{}:{}:{}", id.trim(), tg.trim(), ts.max(0.0) as i64, num)
+}
+
+fn seed_hash(seed: &str) -> usize {
+    let mut hash = 2166136261u32;
+    for byte in seed.trim().bytes() {
+        hash ^= byte as u32;
+        hash = hash.wrapping_mul(16777619);
+    }
+    hash as usize
+}
+
+/// Настоящий фон Telegram для подарка. Выбирается независимо от модели:
+/// по отдельному атрибуту `bg` (seed) из коллекционного подарка.
+pub fn background_for_seed(id: &str, seed: &str) -> Option<&'static str> {
     let id = id.strip_prefix("tg_").unwrap_or(id);
-    let list = list_for(id);
+    let mut list = list_for(id);
+    if list.is_empty() {
+        // Подарки, созданные в админ-панели (без собственного набора фонов),
+        // используют все фоны Scared Cat.
+        list = list_for("scared_cat");
+    }
     if list.is_empty() {
         return None;
     }
-    Some(list[(level.max(0) as usize) % list.len()])
-}
-
-fn variant_backdrop(id: &str, variant: &str) -> Option<(&'static str, &'static str)> {
-    let pair = match (id, variant) {
-        ("scared_cat", "endercat") => ("gifts/bg/scared_cat_1.svg", "Hunter Green"),
-        ("scared_cat", "mentos") => ("gifts/bg/scared_cat_2.svg", "Moonstone"),
-        ("scared_cat", "caustic") => ("gifts/bg/scared_cat_3.svg", "Jade Green"),
-        ("scared_cat", "purrrple") => ("gifts/bg/scared_cat_4.svg", "Platinum"),
-        ("scared_cat", "voodoo") => ("gifts/bg/scared_cat_5.svg", "Silver Blue"),
-        ("scared_cat", "cat_nukem") => ("gifts/bg/scared_cat_6.svg", "Sky Blue"),
-        ("scared_cat", "puss_in_boots") => ("gifts/bg/scared_cat_7.svg", "Jade Green"),
-        ("scared_cat", "fern") => ("gifts/bg/scared_cat_8.svg", "Cappuccino"),
-        ("scared_cat", "purrlion") => ("gifts/bg/scared_cat_10.svg", "Moonstone"),
-        ("scared_cat", "esmeralda") => ("gifts/bg/scared_cat_12.svg", "Jade Green"),
-        ("scared_cat", "virus") => ("gifts/bg/scared_cat_13.svg", "Malachite"),
-        ("scared_cat", "creeper") => ("gifts/bg/scared_cat_16.svg", "Malachite"),
-        ("scared_cat", "weedcat") => ("gifts/bg/scared_cat_17.svg", "Neon Blue"),
-        ("scared_cat", "goodbye_kitty") => ("gifts/bg/scared_cat_19.svg", "Mystic Pearl"),
-        ("scared_cat", "nebula") => ("gifts/bg/scared_cat_23.svg", "Fandango"),
-        ("scared_cat", "jeopard") => ("gifts/bg/scared_cat_24.svg", "Persimmon"),
-        ("scared_cat", "ranni") => ("gifts/bg/scared_cat_26.svg", "Jade Green"),
-        ("scared_cat", "vampkitty") => ("gifts/bg/scared_cat_29.svg", "Shamrock Green"),
-        ("scared_cat", "torracat") => ("gifts/bg/scared_cat_30.svg", "French Blue"),
-        ("scared_cat", "azuki_siam") => ("gifts/bg/scared_cat_33.svg", "English Violet"),
-        ("scared_cat", "cathulhu") => ("gifts/bg/scared_cat_34.svg", "Emerald"),
-        ("scared_cat", "jaddy") => ("gifts/bg/scared_cat_36.svg", "Aquamarine"),
-        ("scared_cat", "niko") => ("gifts/bg/scared_cat_38.svg", "Satin Gold"),
-        ("scared_cat", "el_tigre") => ("gifts/bg/scared_cat_40.svg", "Turquoise"),
-        ("scared_cat", "ruby") => ("gifts/bg/scared_cat_41.svg", "Pacific Cyan"),
-        ("scared_cat", "pepe_paws") => ("gifts/bg/scared_cat_42.svg", "Mystic Pearl"),
-        ("scared_cat", "nyan_cat") => ("gifts/bg/scared_cat_45.svg", "Cobalt Blue"),
-        ("scared_cat", "celestia") => ("gifts/bg/scared_cat_47.svg", "Ivory White"),
-        ("scared_cat", "vapurr") => ("gifts/bg/scared_cat_51.svg", "Steel Grey"),
-        ("scared_cat", "garfield") => ("gifts/bg/scared_cat_52.svg", "Turquoise"),
-        ("scared_cat", "copperclaw") => ("gifts/bg/scared_cat_54.svg", "Chocolate"),
-        ("scared_cat", "obelisk") => ("gifts/bg/scared_cat_59.svg", "Battleship Grey"),
-        ("scared_cat", "cookie") => ("gifts/bg/scared_cat_60.svg", "Coral Red"),
-        ("scared_cat", "phantom") => ("gifts/bg/scared_cat_63.svg", "Caramel"),
-        ("scared_cat", "blitzo") => ("gifts/bg/scared_cat_66.svg", "Carrot Juice"),
-        ("scared_cat", "silver_napper") => ("gifts/bg/scared_cat_70.svg", "Orange"),
-        ("scared_cat", "instacat") => ("gifts/bg/scared_cat_77.svg", "Burgundy"),
-        ("scared_cat", "chili_whisk") => ("gifts/bg/scared_cat_80.svg", "Jade Green"),
-        ("scared_cat", "gecko_cat") => ("gifts/bg/scared_cat_89.svg", "Steel Grey"),
-        ("scared_cat", "misty_ash") => ("gifts/bg/scared_cat_101.svg", "Satin Gold"),
-        ("scared_cat", "cat2o") => ("gifts/bg/scared_cat_111.svg", "Azure Blue"),
-        ("scared_cat", "bipolar_cat") => ("gifts/bg/scared_cat_118.svg", "Orange"),
-        ("scared_cat", "salem") => ("gifts/bg/scared_cat_131.svg", "Black"),
-        ("scared_cat", "oreo") => ("gifts/bg/scared_cat_136.svg", "Cyberpunk"),
-        ("scared_cat", "cake") => ("gifts/bg/scared_cat_141.svg", "Caramel"),
-        ("scared_cat", "yolkster") => ("gifts/bg/scared_cat_146.svg", "English Violet"),
-        ("scared_cat", "meowdas") => ("gifts/bg/scared_cat_154.svg", "Roman Silver"),
-        _ => return None,
-    };
-    Some(pair)
-}
-
-fn variant_background(id: &str, variant: &str) -> Option<&'static str> {
-    variant_backdrop(id, variant).map(|pair| pair.0)
-}
-
-/// Название фона Telegram для конкретной модели (для карточки улучшения).
-pub fn background_name_for_variant(id: &str, variant: &str) -> Option<&'static str> {
-    let id = id.strip_prefix("tg_").unwrap_or(id);
-    variant_backdrop(id, variant.trim()).map(|pair| pair.1)
-}
-
-/// Фон конкретной модели, если для неё есть точная пара из Telegram.
-pub fn background_for_variant(id: &str, variant: &str, level: i64) -> Option<&'static str> {
-    let id = id.strip_prefix("tg_").unwrap_or(id);
-    if let Some(path) = variant_background(id, variant.trim()) {
-        return Some(path);
+    let seed = seed.trim();
+    if seed.is_empty() {
+        return Some(list[0]);
     }
-    background_for(id, level)
+    Some(list[seed_hash(seed) % list.len()])
+}
+
+/// Фон для конкретного коллекционного подарка: отдельный атрибут `bg`
+/// имеет приоритет, старые записи получают фон по независимому seed.
+pub fn background_for_claim(id: &str, bg: &str, fallback_seed: &str) -> Option<&'static str> {
+    let seed = if bg.trim().is_empty() {
+        fallback_seed
+    } else {
+        bg.trim()
+    };
+    background_for_seed(id, seed)
+}
+
+/// Старый helper для базовых карточек без коллекционного подарка.
+pub fn background_for(id: &str, level: i64) -> Option<&'static str> {
+    background_for_seed(id, &format!("base:{level}"))
+}
+
+fn color_name_for_path(path: &str) -> Option<&'static str> {
+    match path {
+        "gifts/bg/scared_cat_1.svg" => Some("Hunter Green"),
+        "gifts/bg/scared_cat_10.svg" => Some("Moonstone"),
+        "gifts/bg/scared_cat_101.svg" => Some("Satin Gold"),
+        "gifts/bg/scared_cat_111.svg" => Some("Azure Blue"),
+        "gifts/bg/scared_cat_118.svg" => Some("Orange"),
+        "gifts/bg/scared_cat_12.svg" => Some("Jade Green"),
+        "gifts/bg/scared_cat_13.svg" => Some("Malachite"),
+        "gifts/bg/scared_cat_131.svg" => Some("Black"),
+        "gifts/bg/scared_cat_136.svg" => Some("Cyberpunk"),
+        "gifts/bg/scared_cat_141.svg" => Some("Caramel"),
+        "gifts/bg/scared_cat_146.svg" => Some("English Violet"),
+        "gifts/bg/scared_cat_154.svg" => Some("Roman Silver"),
+        "gifts/bg/scared_cat_16.svg" => Some("Malachite"),
+        "gifts/bg/scared_cat_17.svg" => Some("Neon Blue"),
+        "gifts/bg/scared_cat_19.svg" => Some("Mystic Pearl"),
+        "gifts/bg/scared_cat_2.svg" => Some("Moonstone"),
+        "gifts/bg/scared_cat_23.svg" => Some("Fandango"),
+        "gifts/bg/scared_cat_24.svg" => Some("Persimmon"),
+        "gifts/bg/scared_cat_26.svg" => Some("Jade Green"),
+        "gifts/bg/scared_cat_29.svg" => Some("Shamrock Green"),
+        "gifts/bg/scared_cat_3.svg" => Some("Jade Green"),
+        "gifts/bg/scared_cat_30.svg" => Some("French Blue"),
+        "gifts/bg/scared_cat_33.svg" => Some("English Violet"),
+        "gifts/bg/scared_cat_34.svg" => Some("Emerald"),
+        "gifts/bg/scared_cat_36.svg" => Some("Aquamarine"),
+        "gifts/bg/scared_cat_38.svg" => Some("Satin Gold"),
+        "gifts/bg/scared_cat_4.svg" => Some("Platinum"),
+        "gifts/bg/scared_cat_40.svg" => Some("Turquoise"),
+        "gifts/bg/scared_cat_41.svg" => Some("Pacific Cyan"),
+        "gifts/bg/scared_cat_42.svg" => Some("Mystic Pearl"),
+        "gifts/bg/scared_cat_45.svg" => Some("Cobalt Blue"),
+        "gifts/bg/scared_cat_47.svg" => Some("Ivory White"),
+        "gifts/bg/scared_cat_5.svg" => Some("Silver Blue"),
+        "gifts/bg/scared_cat_51.svg" => Some("Steel Grey"),
+        "gifts/bg/scared_cat_52.svg" => Some("Turquoise"),
+        "gifts/bg/scared_cat_54.svg" => Some("Chocolate"),
+        "gifts/bg/scared_cat_59.svg" => Some("Battleship Grey"),
+        "gifts/bg/scared_cat_6.svg" => Some("Sky Blue"),
+        "gifts/bg/scared_cat_60.svg" => Some("Coral Red"),
+        "gifts/bg/scared_cat_63.svg" => Some("Caramel"),
+        "gifts/bg/scared_cat_66.svg" => Some("Carrot Juice"),
+        "gifts/bg/scared_cat_7.svg" => Some("Jade Green"),
+        "gifts/bg/scared_cat_70.svg" => Some("Orange"),
+        "gifts/bg/scared_cat_77.svg" => Some("Burgundy"),
+        "gifts/bg/scared_cat_8.svg" => Some("Cappuccino"),
+        "gifts/bg/scared_cat_80.svg" => Some("Jade Green"),
+        "gifts/bg/scared_cat_89.svg" => Some("Steel Grey"),
+        _ => None,
+    }
+}
+
+/// Название фона Telegram (если известно), независимое от модели.
+pub fn background_name_for_seed(id: &str, seed: &str) -> Option<&'static str> {
+    let path = background_for_seed(id, seed)?;
+    color_name_for_path(path).or(Some("Фон Telegram"))
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn scared_path(path: &str) -> bool {
+        path.starts_with("gifts/bg/scared_cat_") && path.ends_with(".svg")
+    }
+
+    #[test]
+    fn admin_gifts_use_all_scared_cat_backdrops() {
+        let all = list_for("scared_cat");
+        assert_eq!(all.len(), 197);
+        for seed in 100000..100400 {
+            let seed = seed.to_string();
+            let custom = background_for_seed("g123admin", &seed).expect("fallback backdrop");
+            let scared = background_for_seed("scared_cat", &seed).expect("scared backdrop");
+            assert_eq!(custom, scared);
+            assert!(scared_path(custom));
+            assert!(background_for_seed("g_custom", &seed).is_some());
+            assert!(background_for_seed("tg_g123admin", &seed).is_some());
+            // Собственный набор фонов у каталожных подарков сохраняется.
+            let own = background_for_seed("durovs_cap", &seed).expect("own backdrop");
+            assert!(own.starts_with("gifts/bg/durovs_cap_"));
+        }
+        let mut seen = std::collections::HashSet::new();
+        for seed in 0..2000 {
+            if let Some(path) = background_for_seed("g_custom", &seed.to_string()) {
+                seen.insert(path);
+            }
+        }
+        assert_eq!(seen.len(), all.len(), "доступны все 197 фонов Scared Cat");
+        for path in seen {
+            assert!(std::path::Path::new(path).exists(), "нет файла {path}");
+        }
+    }
 }

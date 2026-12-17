@@ -82,6 +82,13 @@ pub(super) fn message_view(
     let own = message.f == me;
     let group = ctx.state.with(|state| state.is_group(chat));
     let sender = ctx.state.with(|state| state.display(&message.f));
+    let sender_tag = ctx.state.with(|state| {
+        state
+            .groups
+            .get(chat)
+            .and_then(|group| group.tag_for(&message.f))
+            .map(str::to_string)
+    });
     let sender_hue = ctx
         .state
         .with(|state| state.users.get(&message.f).map(|user| user.hue).unwrap_or(0));
@@ -110,7 +117,14 @@ pub(super) fn message_view(
     let quote = reply_quote_view(ctx, me, chat, &message);
     let sender_view = if group && !own {
         view! {
-            <b class="sn" style=format!("color:hsl({sender_hue} 80% 72%)")>{sender}</b>
+            <b class="sn" style=format!("color:hsl({sender_hue} 80% 72%)")>
+                {sender}
+                {if let Some(tag) = sender_tag {
+                    view! { <span class="gtag">{tag}</span> }.into_any()
+                } else {
+                    ().into_any()
+                }}
+            </b>
         }
         .into_any()
     } else {

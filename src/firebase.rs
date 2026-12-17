@@ -11,15 +11,38 @@ use leptos::task::spawn_local;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use wasm_bindgen::JsValue;
 
-use crate::model::{AppState, Gift, GiftClaim, Msg, Post, User, Verification, DELETED_NAME};
+use crate::model::{
+    builtin_groups, AppState, Gift, GiftClaim, Group, Msg, Post, User, Verification,
+    DELETED_NAME, MAIN_CHANNEL_ID, MAIN_GROUP_ID, MAIN_OWNER,
+};
 
 const CONFIG_KEY: &str = "palagram_fb_config";
 const AUTH_KEY: &str = "palagram_fb_auth";
 const CREDS_KEY: &str = "palagram_fb_creds";
 const SENT_KEY: &str = "palagram_fb_sent";
+
+thread_local! {
+    static CFG_CACHE: RefCell<Option<Config>> = RefCell::new(None);
+    /// Группы, чьи теги сейчас отправляются напрямую — их не перезаписываем
+    /// устаревшим ответом RTDB во время синхронизации.
+    static PENDING_TAGS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+}
+
+fn cache_config(config: &Config) {
+    CFG_CACHE.with(|slot| *slot.borrow_mut() = Some(config.clone()));
+}
+
+fn cached_config() -> Option<Config> {
+    CFG_CACHE.with(|slot| slot.borrow().clone())
+}
+
+fn tags_pending(gid: &str) -> bool {
+    PENDING_TAGS.with(|set| set.borrow().contains(gid))
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 struct AccountMirror {
@@ -154,6 +177,7 @@ async fn load_config() -> Option<Config> {
                 if config.valid() {
                     storage_set(CONFIG_KEY, &text);
                     apply_api(&config);
+                    cache_config(&config);
                     return Some(config);
                 }
             }
@@ -169,6 +193,7 @@ async fn load_config() -> Option<Config> {
                     if config.valid() {
                         storage_set(CONFIG_KEY, &text);
                         apply_api(&config);
+                        cache_config(&config);
                         return Some(config);
                     }
                 }
@@ -179,6 +204,7 @@ async fn load_config() -> Option<Config> {
         if let Ok(config) = serde_json::from_str::<Config>(&raw) {
             if config.valid() {
                 apply_api(&config);
+                cache_config(&config);
                 return Some(config);
             }
         }
@@ -602,6 +628,13 @@ async fn sync_rtdb(
         get_rtdb(&format!("{base}/palagram/accounts.json"))
             .await?
             .unwrap_or_default();
+    let remote_groups: HashMap<String, Group> = get_rtdb(&format!("{base}/palagram/groups.json"))
+        .await?
+        .unwrap_or_default();
+    let remote_tags: HashMap<String, HashMap<String, String>> =
+        get_rtdb(&format!("{base}/palagram/group_tags.json"))
+            .await?
+            .unwrap_or_default();
     let me_pid = state.with_untracked(|s| {
         s.users
             .get(me)
@@ -722,6 +755,8 @@ async fn sync_rtdb(
             }
         }
         merge_posts(s, posts.into_values().collect());
+        merge_remote_groups(s, &final_me, remote_groups, remote_tags);
+        s.ensure_official_chats(&final_me);
         let mut flat = Vec::new();
         for (hex_chat, list) in messages {
             if let Some(chat) = unhex(&hex_chat) {
@@ -780,6 +815,22 @@ async fn sync_rtdb(
             put_rtdb(
                 base,
                 &format!("palagram/messages/{chat_id}/{}.json", msg.id),
+                &value,
+                &mut sent,
+            )
+            .await?;
+        }
+    }
+    for group in snapshot.groups.values() {
+        let member = group.own == me || group.m.iter().any(|nick| nick == me);
+        if !member {
+            continue;
+        }
+        if group.own == me {
+            let value = group_meta_value(group)?;
+            put_rtdb(
+                base,
+                &format!("palagram/groups/{}.json", enc(&group.id)),
                 &value,
                 &mut sent,
             )
@@ -871,6 +922,255 @@ fn merge_me(local: &mut User, remote: &User) {
     local.nf = remote.nf.clone();
     local.tags = remote.tags.clone();
     local.seen = remote.seen;
+}
+
+fn group_meta_value(group: &Group) -> Result<Value, String> {
+    let mut value = serde_json::to_value(group).map_err(|error| error.to_string())?;
+    if let Some(object) = value.as_object_mut() {
+        // Теги живут в отдельном узле group_tags и не должны затираться
+        // при обновлении профиля группы.
+        object.remove("tags");
+        object.remove("left");
+    }
+    Ok(value)
+}
+
+async fn put_node(base: &str, path: &str, value: &Value) -> Result<(), String> {
+    let url = format!("{base}/{path}");
+    send(
+        Request::put(&url)
+            .json(value)
+            .map_err(|error| error.to_string())?,
+    )
+    .await?;
+    Ok(())
+}
+
+async fn ensure_config() -> Option<Config> {
+    if let Some(config) = cached_config() {
+        return Some(config);
+    }
+    let config = load_config().await?;
+    cache_config(&config);
+    Some(config)
+}
+
+/// Сразу отправляет профиль группы/канала (владелец, участники, админы) в RTDB.
+/// Официальные чаты может менять только их владелец, обычные — любой участник
+/// после локального изменения состава или прав.
+pub fn push_group_meta(state: RwSignal<AppState>, me: RwSignal<Option<String>>, gid: String) {
+    spawn_local(async move {
+        let Some(config) = ensure_config().await else {
+            return;
+        };
+        let base = config.database_url.trim_end_matches('/');
+        if !base.starts_with("https://") {
+            return;
+        }
+        let current_me = me.get_untracked().unwrap_or_default();
+        let group = state.with_untracked(|s| s.groups.get(&gid).cloned());
+        let Some(group) = group else {
+            return;
+        };
+        if group.is_builtin() && group.own != current_me {
+            return;
+        }
+        if group.own != current_me
+            && !group.m.iter().any(|nick| nick == &current_me)
+            && !group.left
+        {
+            return;
+        }
+        if let Ok(value) = group_meta_value(&group) {
+            let _ = put_node(
+                base,
+                &format!("palagram/groups/{}.json", enc(&gid)),
+                &value,
+            )
+            .await;
+        }
+    });
+}
+
+/// Сразу отправляет тег одного участника в RTDB, не затирая остальные теги.
+pub fn push_group_tags(
+    state: RwSignal<AppState>,
+    me: RwSignal<Option<String>>,
+    gid: String,
+    nick: String,
+    tag: String,
+) {
+    PENDING_TAGS.with(|set| {
+        set.borrow_mut().insert(gid.clone());
+    });
+    spawn_local(async move {
+        let result = async {
+            let Some(config) = ensure_config().await else {
+                return;
+            };
+            let base = config.database_url.trim_end_matches('/');
+            if !base.starts_with("https://") {
+                return;
+            }
+            let current_me = me.get_untracked().unwrap_or_default();
+            let allowed = state.with_untracked(|s| {
+                s.groups.get(&gid).is_some_and(|group| {
+                    let member = group.m.iter().any(|m| m == &current_me);
+                    let target_member = group.m.iter().any(|m| m == &nick);
+                    (member && nick == current_me) || (group.own == current_me && target_member)
+                })
+            });
+            if !allowed {
+                return;
+            }
+            let value = Value::String(tag.trim().to_string());
+            let _ = put_node(
+                base,
+                &format!(
+                    "palagram/group_tags/{}/{}.json",
+                    enc(&gid),
+                    enc(&nick)
+                ),
+                &value,
+            )
+            .await;
+        };
+        result.await;
+        PENDING_TAGS.with(|set| {
+            set.borrow_mut().remove(&gid);
+        });
+    });
+}
+
+fn merge_remote_groups(
+    state: &mut AppState,
+    me: &str,
+    remote_groups: HashMap<String, Group>,
+    remote_tags: HashMap<String, HashMap<String, String>>,
+) {
+    for (gid, mut remote) in remote_groups {
+        if gid.is_empty() {
+            continue;
+        }
+        remote.id = gid.clone();
+        let builtin = gid == MAIN_GROUP_ID || gid == MAIN_CHANNEL_ID;
+        let template = builtin_groups()
+            .into_iter()
+            .find(|group| group.id == gid);
+        if !builtin && remote.own.trim().is_empty() && remote.m.is_empty() {
+            continue;
+        }
+        if builtin {
+            let Some(tpl) = template.clone() else {
+                continue;
+            };
+            if let Some(local) = state.groups.get_mut(&gid) {
+                // Официальные чаты: владелец — Хирос Клод, название и тип
+                // фиксированы, состав только пополняется.
+                local.dn = tpl.dn.clone();
+                local.k = tpl.k.clone();
+                local.own = MAIN_OWNER.into();
+                local.hue = tpl.hue;
+                local.left = false;
+                if !remote.d.trim().is_empty() {
+                    local.d = remote.d.clone();
+                }
+                local.adm = remote.adm.clone();
+                local.adm.remove(MAIN_OWNER);
+                local.adm.retain(|nick, _| {
+                    nick != MAIN_OWNER && local.m.iter().any(|m| m == nick)
+                });
+                for member in &remote.m {
+                    if !local.m.iter().any(|m| m == member) {
+                        local.m.push(member.clone());
+                    }
+                }
+                local.adm.retain(|nick, _| local.m.iter().any(|m| m == nick));
+            } else {
+                let mut group = tpl;
+                group.adm = remote.adm.clone();
+                group.adm.remove(MAIN_OWNER);
+                if !remote.d.trim().is_empty() {
+                    group.d = remote.d;
+                }
+                group.m = remote.m;
+                state.groups.insert(gid.clone(), group);
+            }
+        } else if let Some(local) = state.groups.get_mut(&gid) {
+            let still_member = remote.m.iter().any(|m| m == me);
+            if local.left {
+                // Пользователя снова добавили в группу/канал.
+                if still_member {
+                    local.left = false;
+                    local.dn = remote.dn.clone();
+                    local.k = if remote.k == "c" { "c".into() } else { "g".into() };
+                    local.own = remote.own.clone();
+                    local.hue = remote.hue;
+                    local.d = remote.d.clone();
+                    local.adm = remote.adm.clone();
+                    local.adm.remove(&local.own);
+                    local.m = remote.m.clone();
+                }
+            } else if local.own != me {
+                if !still_member && local.m.iter().any(|m| m == me) {
+                    // Исключили из группы/канала.
+                    local.left = true;
+                    local.m.retain(|m| m != me);
+                    local.adm.remove(me);
+                    local.tags.remove(me);
+                } else if still_member {
+                    local.dn = if remote.dn.trim().is_empty() {
+                        local.dn.clone()
+                    } else {
+                        remote.dn.clone()
+                    };
+                    local.k = if remote.k == "c" { "c".into() } else { "g".into() };
+                    local.own = remote.own.clone();
+                    local.hue = remote.hue;
+                    local.d = remote.d.clone();
+                    local.adm = remote.adm.clone();
+                    local.adm.remove(&local.own);
+                    local.adm.retain(|nick, _| remote.m.iter().any(|m| m == nick));
+                    local.m = remote.m.clone();
+                    local.left = false;
+                }
+            } else if local.own == me {
+                // Владелец подтягивает изменения состава (например, выход
+                // участника), которые другой пользователь записал в RTDB.
+                if !remote.dn.trim().is_empty() {
+                    local.dn = remote.dn.clone();
+                }
+                local.k = if remote.k == "c" { "c".into() } else { "g".into() };
+                local.hue = remote.hue;
+                local.d = remote.d.clone();
+                local.adm = remote.adm.clone();
+                local.adm.remove(&local.own);
+                local.adm.retain(|nick, _| remote.m.iter().any(|m| m == nick));
+                local.m = remote.m.clone();
+                local.left = false;
+            }
+        } else if remote.own == me || remote.m.iter().any(|m| m == me) {
+            remote.tags.clear();
+            remote.left = false;
+            remote.adm.remove(&remote.own);
+            state.groups.insert(gid.clone(), remote);
+        }
+    }
+    for (gid, map) in remote_tags {
+        if gid.is_empty() || tags_pending(&gid) {
+            continue;
+        }
+        let Some(group) = state.groups.get_mut(&gid) else {
+            continue;
+        };
+        for (nick, value) in map {
+            if value.trim().is_empty() {
+                group.tags.remove(&nick);
+            } else {
+                group.tags.insert(nick, value);
+            }
+        }
+    }
 }
 
 fn merge_posts(state: &mut AppState, remote: Vec<Post>) {
