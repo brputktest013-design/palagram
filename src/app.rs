@@ -4656,6 +4656,16 @@ fn gift_detail_view(
                 ().into_any()
             }}
             {copies_selector}
+            {if is_catalog_tg_gift(&gift.id) {
+                view! {
+                    <div class="gft-serialhint">
+                        "Номер № общий для всех игроков: каждый улучшенный подарок получает следующий — №1, №2, №3…"
+                    </div>
+                }
+                .into_any()
+            } else {
+                ().into_any()
+            }}
             <div class="gft-stats">
                 <div class="gft-stat">
                     <b>

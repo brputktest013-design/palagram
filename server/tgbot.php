@@ -384,11 +384,41 @@ function fb_request(string $method, string $path, $value = null): array {
   return [true, is_array($json) ? $json : null];
 }
 
-/** Следующий порядковый номер коллекционного подарка (№1, №2, ...). */
+/** Максимальный уже выданный номер подарка по всем коллекциям. -1 — ошибка чтения. */
+function max_collectible_number(string $gid): int {
+  [$ok, $claims] = fb_request('GET', 'gift_claims');
+  if (!$ok) return -1;
+  $max = 0;
+  if (is_array($claims)) {
+    foreach ($claims as $list) {
+      if (!is_array($list)) continue;
+      foreach ($list as $claim) {
+        if (!is_array($claim)) continue;
+        if ((string)($claim['id'] ?? '') !== $gid) continue;
+        $n = isset($claim['num']) && is_numeric($claim['num']) ? max(0, (int)$claim['num']) : 0;
+        if ($n > $max) $max = $n;
+      }
+    }
+  }
+  return $max;
+}
+
+/**
+ * Следующий глобальный номер коллекционного подарка (№1, №2, №3, ...).
+ * Нумерация общая для всех игроков и не сбрасывается: номер выдаётся
+ * один раз при улучшении и навсегда остаётся за этой копией.
+ * Вызывать под lock(). При ошибке возвращает 0 — улучшение прерывается.
+ */
 function next_collectible_number(string $gid): int {
   $path = 'gift_numbers/' . $gid;
   [$ok, $cur] = fb_request('GET', $path);
-  $next = ($ok && is_numeric($cur) ? max(0, (int)$cur) : 0) + 1;
+  if (!$ok) return 0;
+  if ($cur !== null && $cur !== '' && !is_numeric($cur)) return 0;
+  $stored = ($cur === null || $cur === '') ? 0 : max(0, (int)$cur);
+  // Учитываем номера, выданные старой версией/админкой, чтобы не повторить их.
+  $max = max_collectible_number($gid);
+  if ($max < 0) return 0;
+  $next = max($stored, $max) + 1;
   [$putOk, ] = fb_request('PUT', $path, $next);
   return $putOk ? $next : 0;
 }
@@ -2165,6 +2195,10 @@ if ($a === 'gift_upgrade') {
   if ($prefix === '') $prefix = 'models/' . $tg . '/';
   if (!str_ends_with($prefix, '/')) $prefix .= '/';
   $serial = next_collectible_number($gid);
+  if ($serial <= 0) {
+    unlock($h);
+    fail('buy');
+  }
   $updatedClaim = $existing;
   $updatedClaim['key'] = $claimKey;
   $updatedClaim['id'] = $gid;
@@ -2523,6 +2557,17 @@ if ($a === 'admin_password') {
   save_admins($list);
   ev('admin', '', 'сменён пароль админа: ' . $name);
   out(['ok' => true]);
+}
+
+if ($a === 'admin_gift_serial') {
+  require_admin();
+  $gid = trim((string)($in['gift'] ?? ($in['gid'] ?? '')));
+  if ($gid === '' || strlen($gid) > 80 || !preg_match('/^[A-Za-z0-9_-]+$/', $gid)) fail('gift');
+  $h = lock();
+  $serial = next_collectible_number($gid);
+  unlock($h);
+  if ($serial <= 0) fail('serial');
+  out(['ok' => true, 'gift' => $gid, 'serial' => $serial]);
 }
 
 if ($a === 'admin_gift_upload') {

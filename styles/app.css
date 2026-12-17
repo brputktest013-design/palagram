@@ -3080,6 +3080,14 @@ button.rp span {
     font-size: 12px;
 }
 
+.gft-serialhint {
+    margin-top: -2px;
+    text-align: center;
+    color: var(--mut);
+    font-size: 11px;
+    line-height: 1.4;
+}
+
 .gft-upgrade {
     display: grid;
     gap: 8px;
