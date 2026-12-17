@@ -212,6 +212,251 @@ fn set_ui_style(ios: bool) {
 
 /* ------------------------------ страница ---------------------------- */
 
+fn premium_buy_error_text(value: &Value) -> String {
+    match value.get("err").and_then(Value::as_str).unwrap_or("") {
+        "auth" => "Сессия истекла. Выйдите и войдите заново по коду из бота.".into(),
+        "blocked" => "Аккаунт заблокирован администратором.".into(),
+        "deleted" => "Аккаунт удалён. Покупка Premium недоступна.".into(),
+        "already" => "Premium уже активен.".into(),
+        "no_money" => {
+            let balance = value
+                .get("balance")
+                .and_then(Value::as_u64)
+                .unwrap_or(0);
+            let price = value.get("price").and_then(Value::as_u64).unwrap_or(0);
+            if price > balance {
+                format!(
+                    "Недостаточно грамм: не хватает {}.",
+                    grams_label(price - balance)
+                )
+            } else {
+                "Недостаточно грамм на балансе.".into()
+            }
+        }
+        "off" => "Покупка Premium временно недоступна: сервер не настроен.".into(),
+        _ => "Не удалось активировать Premium. Попробуйте ещё раз.".into(),
+    }
+}
+
+fn start_premium_buy(
+    ctx: Ctx,
+    nick: String,
+    busy: RwSignal<bool>,
+    confirm: RwSignal<bool>,
+    error: RwSignal<String>,
+) {
+    if busy.get_untracked() {
+        return;
+    }
+    let Some((session, _)) = storage::load_profile() else {
+        let message =
+            "Сессия истекла. Выйдите и войдите заново по коду из бота.".to_string();
+        error.set(message.clone());
+        show_toast(ctx, message);
+        return;
+    };
+    busy.set(true);
+    error.set(String::new());
+    spawn_local(async move {
+        match api_call("premium_buy", json!({ "session": session })).await {
+            Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                let account = value.get("account");
+                let bal = account
+                    .and_then(|acc| acc.get("bal"))
+                    .and_then(Value::as_u64);
+                let premium = account
+                    .and_then(|acc| acc.get("premium"))
+                    .and_then(Value::as_bool)
+                    .unwrap_or(true);
+                let price = value.get("price").and_then(Value::as_u64);
+                ctx.state.update(|state| {
+                    if let Some(price) = price {
+                        state.premium_price = price;
+                    }
+                    if let Some(user) = state.users.get_mut(&nick) {
+                        if let Some(bal) = bal {
+                            user.bal = bal;
+                        }
+                        user.prem = premium;
+                    }
+                });
+                busy.set(false);
+                confirm.set(false);
+                show_toast(
+                    ctx,
+                    match price {
+                        Some(price) if price > 0 => {
+                            format!("Premium активирован за {}", grams_label(price))
+                        }
+                        _ => "Premium активирован".to_string(),
+                    },
+                );
+            }
+            Ok(value) => {
+                let code = value.get("err").and_then(Value::as_str).unwrap_or("");
+                if code == "already" {
+                    ctx.state.update(|state| {
+                        if let Some(user) = state.users.get_mut(&nick) {
+                            user.prem = true;
+                        }
+                    });
+                } else if code == "no_money" {
+                    if let Some(bal) = value.get("balance").and_then(Value::as_u64) {
+                        ctx.state.update(|state| {
+                            if let Some(user) = state.users.get_mut(&nick) {
+                                user.bal = bal;
+                            }
+                        });
+                    }
+                }
+                let message = premium_buy_error_text(&value);
+                busy.set(false);
+                confirm.set(false);
+                error.set(message.clone());
+                show_toast(ctx, message);
+            }
+            Err(message) => {
+                busy.set(false);
+                error.set(message.clone());
+                show_toast(ctx, message);
+            }
+        }
+    });
+}
+
+#[component]
+fn PremiumSettingsCard(me: String) -> impl IntoView {
+    let ctx = expect_context::<Ctx>();
+    let confirm = RwSignal::new(false);
+    let busy = RwSignal::new(false);
+    let error = RwSignal::new(String::new());
+
+    view! {
+        {move || {
+            let (active, balance, price) = ctx.state.with(|state| {
+                (
+                    state.users.get(&me).is_some_and(|user| user.prem && !user.del),
+                    state.users.get(&me).map(|user| user.bal).unwrap_or(0),
+                    state.premium_price,
+                )
+            });
+            let nick_click = me.clone();
+            if active {
+                view! {
+                    <div class="rw st-row st-premium-on">
+                        <i class="ri st-ri" style="--c:#bf5af2">{icon("star", 18, false)}</i>
+                        <span>
+                            "Premium"
+                            <small>"Активен — стикеры Premium и премиум-статус открыты"</small>
+                        </span>
+                        <span class="st-premium-badge">"Активен"</span>
+                    </div>
+                }
+                .into_any()
+            } else {
+                view! {
+                    <>
+                        <button
+                            class="rw st-row st-premium-row"
+                            type="button"
+                            disabled=move || busy.get()
+                            on:click=move |_| {
+                                confirm.update(|value| *value = !*value);
+                                error.set(String::new());
+                            }
+                        >
+                            <i class="ri st-ri" style="--c:#bf5af2">{icon("star", 18, false)}</i>
+                            <span>
+                                "Premium"
+                                <small>
+                                    {format!(
+                                        "Не подключён · {} · баланс {}",
+                                        grams_label(price),
+                                        grams_label(balance)
+                                    )}
+                                </small>
+                            </span>
+                            <i class="st-arrow">{icon("back", 15, false)}</i>
+                        </button>
+                        {move || {
+                            if !confirm.get() {
+                                return ().into_any();
+                            }
+                            let nick_buy = nick_click.clone();
+                            view! {
+                                <div class="gft-confirm st-premium-confirm">
+                                    <b>"Подтвердить покупку Premium"</b>
+                                    <span>
+                                        {format!(
+                                            "Активировать Premium за {}? Сумма спишется с баланса ({}).",
+                                            grams_label(price),
+                                            grams_label(balance)
+                                        )}
+                                    </span>
+                                    {if balance < price {
+                                        view! {
+                                            <div class="gft-buyhint warn">
+                                                {format!(
+                                                    "Не хватает {} — пополните баланс у администратора.",
+                                                    grams_label(price.saturating_sub(balance))
+                                                )}
+                                            </div>
+                                        }
+                                        .into_any()
+                                    } else {
+                                        ().into_any()
+                                    }}
+                                    <div class="gft-actions">
+                                        <button
+                                            class="btn gft-btn-ghost"
+                                            type="button"
+                                            disabled=move || busy.get()
+                                            on:click=move |_| confirm.set(false)
+                                        >
+                                            "Отмена"
+                                        </button>
+                                        <button
+                                            class="btn gft-btn-buy"
+                                            type="button"
+                                            style="flex:1"
+                                            disabled=move || busy.get() || balance < price
+                                            on:click=move |_| {
+                                                start_premium_buy(
+                                                    ctx,
+                                                    nick_buy.clone(),
+                                                    busy,
+                                                    confirm,
+                                                    error,
+                                                );
+                                            }
+                                        >
+                                            {move || if busy.get() {
+                                                "Активирую…".to_string()
+                                            } else {
+                                                format!("Купить за {}", grams_label(price))
+                                            }}
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                            .into_any()
+                        }}
+                    </>
+                }
+                .into_any()
+            }
+        }}
+        {move || {
+            let message = error.get();
+            if message.is_empty() {
+                ().into_any()
+            } else {
+                view! { <div class="gft-error st-premium-error">{message}</div> }.into_any()
+            }
+        }}
+    }
+}
+
 #[component]
 pub fn SettingsPage() -> impl IntoView {
     // Отслеживаем только текущего пользователя. Обновления состояния
@@ -951,29 +1196,7 @@ fn SettingsBody(me: String) -> impl IntoView {
                 <span>"PALAGRAM PREMIUM"</span>
             </div>
             <div class="st-card glass" class:hidden=move || !hit(&query.get(), KW_PREMIUM)>
-                <button
-                    class="rw st-row"
-                    type="button"
-                    on:click=move |_| show_toast(ctx, "Premium выдаёт разработчик")
-                >
-                    <i class="ri st-ri" style="--c:#bf5af2">{icon("star", 18, false)}</i>
-                    <span>
-                        "Premium"
-                        <small>
-                            {move || {
-                                me_sv.with_value(|name| {
-                                    ctx.state.with(|state| {
-                                        if state.users.get(name).is_some_and(|user| user.prem) {
-                                            "Активен — стикеры Premium открыты".to_string()
-                                        } else {
-                                            "Не подключён — выдаёт разработчик".to_string()
-                                        }
-                                    })
-                                })
-                            }}
-                        </small>
-                    </span>
-                </button>
+                <PremiumSettingsCard me=me_sv.get_value()/>
             </div>
 
             /* -------------------------- подарки ----------------------- */

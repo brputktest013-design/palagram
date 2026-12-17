@@ -151,6 +151,9 @@ pub struct Group {
     pub own: String,
     pub m: Vec<String>,
     pub hue: u16,
+    /// Аватар группы/канала (URL или data URL).
+    #[serde(default)]
+    pub av: String,
     /// Описание группы или канала.
     pub d: String,
     /// Назначенные администраторы и их права.
@@ -171,6 +174,7 @@ impl Default for Group {
             own: String::new(),
             m: Vec::new(),
             hue: 0,
+            av: String::new(),
             d: String::new(),
             adm: HashMap::new(),
             tags: HashMap::new(),
@@ -257,6 +261,7 @@ pub fn builtin_groups() -> [Group; 2] {
             own: MAIN_OWNER.into(),
             m: Vec::new(),
             hue: 262,
+            av: String::new(),
             d: "Официальная основная группа Palagram. Общайтесь, задавайте вопросы и делитесь новостями.".into(),
             adm: HashMap::new(),
             tags: HashMap::new(),
@@ -269,6 +274,7 @@ pub fn builtin_groups() -> [Group; 2] {
             own: MAIN_OWNER.into(),
             m: Vec::new(),
             hue: 205,
+            av: String::new(),
             d: "Официальный канал Palagram: новости, обновления и анонсы.".into(),
             adm: HashMap::new(),
             tags: HashMap::new(),
@@ -513,6 +519,10 @@ impl Gift {
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct GiftClaim {
+    /// Уникальный ключ экземпляра в `gift_claims/<ник>/<ключ>`.
+    /// Позволяет владеть несколькими копиями одного подарка.
+    #[serde(default)]
+    pub key: String,
     pub id: String,
     pub e: String,
     pub n: String,
@@ -539,6 +549,18 @@ pub struct GiftClaim {
     /// Ник, который подарил этот подарок (пусто — куплен или выдан себе).
     #[serde(default)]
     pub gf: String,
+}
+
+impl GiftClaim {
+    /// Ключ экземпляра; старые записи без поля используют id как ключ.
+    pub fn key_or_id(&self) -> String {
+        let key = self.key.trim();
+        if key.is_empty() {
+            self.id.trim().to_string()
+        } else {
+            key.to_string()
+        }
+    }
 }
 
 /// Динамический значок верификации. Создаётся в админке и хранится в Firebase,
@@ -594,7 +616,11 @@ impl Default for Settings {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+fn default_premium_price() -> u64 {
+    500
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
     pub users: HashMap<String, User>,
@@ -610,6 +636,26 @@ pub struct AppState {
     pub gift_claims: HashMap<String, Vec<GiftClaim>>,
     /// Каталог динамических верификаций из Firebase.
     pub verifications: HashMap<String, Verification>,
+    /// Цена Premium в граммах (приходит с сервера).
+    #[serde(default = "default_premium_price")]
+    pub premium_price: u64,
+}
+
+impl Default for AppState {
+    fn default() -> Self {
+        Self {
+            users: HashMap::new(),
+            msgs: HashMap::new(),
+            feed: Vec::new(),
+            groups: HashMap::new(),
+            set: Settings::default(),
+            gifts: HashMap::new(),
+            my_gifts: Vec::new(),
+            gift_claims: HashMap::new(),
+            verifications: HashMap::new(),
+            premium_price: default_premium_price(),
+        }
+    }
 }
 
 impl AppState {
@@ -643,11 +689,21 @@ impl AppState {
         for msgs in self.msgs.values_mut() {
             msgs.sort_by_key(|m| m.id);
         }
-        self.my_gifts
-            .sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+        for claim in self.my_gifts.iter_mut() {
+            if claim.key.trim().is_empty() {
+                claim.key = claim.id.clone();
+            }
+        }
         for list in self.gift_claims.values_mut() {
+            for claim in list.iter_mut() {
+                if claim.key.trim().is_empty() {
+                    claim.key = claim.id.clone();
+                }
+            }
             list.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
         }
+        self.my_gifts
+            .sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
         self
     }
 
@@ -673,9 +729,12 @@ impl AppState {
         for template in builtin_groups() {
             let id = template.id.clone();
             let entry = self.groups.entry(id.clone()).or_insert_with(|| template.clone());
-            // Название, тип и владелец официальных чатов фиксированы.
+            // Тип и владелец официальных чатов фиксированы, а название,
+            // аватар и описание могут менять владелец и администраторы.
             entry.id = id.clone();
-            entry.dn = template.dn.clone();
+            if entry.dn.trim().is_empty() {
+                entry.dn = template.dn.clone();
+            }
             entry.k = template.k.clone();
             entry.own = template.own.clone();
             if entry.hue == 0 {
@@ -913,6 +972,15 @@ impl AppState {
                     .map(|(_, list)| list.clone())
             })
             .unwrap_or_default()
+    }
+
+    /// Подарок, установленный пользователем в премиум-статус (если есть).
+    pub fn premium_gift_for(&self, me: &str, name: &str) -> Option<GiftClaim> {
+        let mut list = self.claims_for(name);
+        if list.is_empty() && name.eq_ignore_ascii_case(me) {
+            list = self.my_gifts.clone();
+        }
+        list.into_iter().find(|claim| claim.ps)
     }
 }
 

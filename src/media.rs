@@ -205,7 +205,11 @@ pub struct PreparedImage {
     pub h: u32,
 }
 
-async fn compress_image(data_url: &str) -> Result<PreparedImage, String> {
+async fn resize_image(
+    data_url: &str,
+    max_side: f64,
+    quality_value: f64,
+) -> Result<PreparedImage, String> {
     let document = web_sys::window()
         .and_then(|window| window.document())
         .ok_or_else(|| "Не удалось обработать изображение".to_string())?;
@@ -219,7 +223,6 @@ async fn compress_image(data_url: &str) -> Result<PreparedImage, String> {
     if width == 0 || height == 0 {
         return Err("Не удалось определить размер изображения".into());
     }
-    let max_side = 1600.0_f64;
     let scale = (max_side / width.max(height) as f64).min(1.0);
     let new_w = ((width as f64 * scale).round() as u32).max(1);
     let new_h = ((height as f64 * scale).round() as u32).max(1);
@@ -247,7 +250,7 @@ async fn compress_image(data_url: &str) -> Result<PreparedImage, String> {
             new_h as f64,
         )
         .map_err(|_| "Не удалось обработать изображение".to_string())?;
-    let quality = JsValue::from_f64(0.84);
+    let quality = JsValue::from_f64(quality_value);
     let output = canvas
         .to_data_url_with_type_and_encoder_options("image/jpeg", &quality)
         .map_err(|_| "Не удалось сжать изображение".to_string())?;
@@ -256,6 +259,22 @@ async fn compress_image(data_url: &str) -> Result<PreparedImage, String> {
         w: new_w,
         h: new_h,
     })
+}
+
+async fn compress_image(data_url: &str) -> Result<PreparedImage, String> {
+    resize_image(data_url, 1600.0, 0.84).await
+}
+
+/// Небольшой аватар чата/канала: квадрат до 256 px в JPEG data URL.
+pub async fn prepare_avatar(file: &File) -> Result<String, String> {
+    if file.size() > 8_000_000.0 {
+        return Err("Аватар слишком большой (до 8 МБ)".into());
+    }
+    let data_url = blob_to_data_url(file).await?;
+    match resize_image(&data_url, 256.0, 0.82).await {
+        Ok(image) => Ok(image.data_url),
+        Err(error) => Err(error),
+    }
 }
 
 pub async fn prepare_photo(file: &File) -> Result<PreparedImage, String> {

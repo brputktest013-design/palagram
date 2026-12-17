@@ -30,6 +30,9 @@ thread_local! {
     /// Группы, чьи теги сейчас отправляются напрямую — их не перезаписываем
     /// устаревшим ответом RTDB во время синхронизации.
     static PENDING_TAGS: RefCell<HashSet<String>> = RefCell::new(HashSet::new());
+    /// Группы, чей профиль (название, аватар, описание, права) только что
+    /// отправлен напрямую: не даём устаревшему снимку RTDB откатить его.
+    static PENDING_META: RefCell<HashMap<String, f64>> = RefCell::new(HashMap::new());
 }
 
 fn cache_config(config: &Config) {
@@ -42,6 +45,10 @@ fn cached_config() -> Option<Config> {
 
 fn tags_pending(gid: &str) -> bool {
     PENDING_TAGS.with(|set| set.borrow().contains(gid))
+}
+
+fn meta_pending(gid: &str) -> bool {
+    PENDING_META.with(|map| map.borrow().contains_key(gid))
 }
 
 #[derive(Clone, Debug, Default, Deserialize)]
@@ -606,6 +613,9 @@ async fn sync_rtdb(
         let mut items: Vec<GiftClaim> = list
             .into_iter()
             .map(|(id, mut claim)| {
+                if claim.key.trim().is_empty() {
+                    claim.key = id.clone();
+                }
                 if claim.id.is_empty() {
                     claim.id = id;
                 }
@@ -693,7 +703,8 @@ async fn sync_rtdb(
                 if !mirror.num.is_empty() {
                     user.num = mirror.num.clone();
                 }
-                let owner = user.n.eq_ignore_ascii_case(crate::model::OWNER);
+                let owner = user.n.eq_ignore_ascii_case(crate::model::OWNER)
+                    || user.n.eq_ignore_ascii_case(crate::model::MAIN_OWNER);
                 if mirror.deleted.unwrap_or(false) {
                     user.del = true;
                     user.dn = DELETED_NAME.into();
@@ -826,7 +837,9 @@ async fn sync_rtdb(
         if !member {
             continue;
         }
-        if group.own == me {
+        let can_push_meta = group.own == me
+            || (group.is_builtin() && group.can_edit_info(me));
+        if can_push_meta {
             let value = group_meta_value(group)?;
             put_rtdb(
                 base,
@@ -912,7 +925,9 @@ fn merge_me(local: &mut User, remote: &User) {
     };
     local.del = remote.del;
     local.ver = remote.ver;
-    local.prem = remote.prem;
+    let owner = local.n.eq_ignore_ascii_case(crate::model::OWNER)
+        || local.n.eq_ignore_ascii_case(crate::model::MAIN_OWNER);
+    local.prem = remote.prem || owner;
     local.vf = remote.vf.clone();
     if !remote.bio.is_empty() {
         local.bio = remote.bio.clone();
@@ -955,40 +970,64 @@ async fn ensure_config() -> Option<Config> {
     Some(config)
 }
 
-/// Сразу отправляет профиль группы/канала (владелец, участники, админы) в RTDB.
-/// Официальные чаты может менять только их владелец, обычные — любой участник
-/// после локального изменения состава или прав.
+/// Сразу отправляет профиль группы/канала (название, аватар, описание,
+/// участники, админы) в RTDB. Официальные чаты может менять их владелец и
+/// администраторы с правом редактирования, обычные — участники после
+/// локального изменения состава или прав.
 pub fn push_group_meta(state: RwSignal<AppState>, me: RwSignal<Option<String>>, gid: String) {
+    let token = js_sys::Date::now();
+    PENDING_META.with(|map| {
+        map.borrow_mut().insert(gid.clone(), token);
+    });
     spawn_local(async move {
-        let Some(config) = ensure_config().await else {
-            return;
+        let mut pushed = false;
+        let result = async {
+            let Some(config) = ensure_config().await else {
+                return;
+            };
+            let base = config.database_url.trim_end_matches('/');
+            if !base.starts_with("https://") {
+                return;
+            }
+            let current_me = me.get_untracked().unwrap_or_default();
+            let group = state.with_untracked(|s| s.groups.get(&gid).cloned());
+            let Some(group) = group else {
+                return;
+            };
+            if group.is_builtin()
+                && group.own != current_me
+                && !group.is_admin(&current_me)
+            {
+                return;
+            }
+            if group.own != current_me
+                && !group.m.iter().any(|nick| nick == &current_me)
+                && !group.left
+            {
+                return;
+            }
+            if let Ok(value) = group_meta_value(&group) {
+                pushed = put_node(
+                    base,
+                    &format!("palagram/groups/{}.json", enc(&gid)),
+                    &value,
+                )
+                .await
+                .is_ok();
+            }
         };
-        let base = config.database_url.trim_end_matches('/');
-        if !base.starts_with("https://") {
-            return;
+        result.await;
+        // Даём следующему циклу синхронизации (раз в 4 c) увидеть уже
+        // записанные данные, затем снимаем защиту от устаревшего снимка.
+        if pushed {
+            TimeoutFuture::new(4_500).await;
         }
-        let current_me = me.get_untracked().unwrap_or_default();
-        let group = state.with_untracked(|s| s.groups.get(&gid).cloned());
-        let Some(group) = group else {
-            return;
-        };
-        if group.is_builtin() && group.own != current_me {
-            return;
-        }
-        if group.own != current_me
-            && !group.m.iter().any(|nick| nick == &current_me)
-            && !group.left
-        {
-            return;
-        }
-        if let Ok(value) = group_meta_value(&group) {
-            let _ = put_node(
-                base,
-                &format!("palagram/groups/{}.json", enc(&gid)),
-                &value,
-            )
-            .await;
-        }
+        PENDING_META.with(|map| {
+            let mut map = map.borrow_mut();
+            if map.get(&gid).copied() == Some(token) {
+                map.remove(&gid);
+            }
+        });
     });
 }
 
@@ -1049,7 +1088,7 @@ fn merge_remote_groups(
     remote_tags: HashMap<String, HashMap<String, String>>,
 ) {
     for (gid, mut remote) in remote_groups {
-        if gid.is_empty() {
+        if gid.is_empty() || meta_pending(&gid) {
             continue;
         }
         remote.id = gid.clone();
@@ -1065,12 +1104,18 @@ fn merge_remote_groups(
                 continue;
             };
             if let Some(local) = state.groups.get_mut(&gid) {
-                // Официальные чаты: владелец — Хирос Клод, название и тип
-                // фиксированы, состав только пополняется.
-                local.dn = tpl.dn.clone();
+                // Официальные чаты: владелец — Хирос Клод, тип фиксирован,
+                // название/аватар/описание меняют владелец и админы с правом
+                // редактирования, а состав только пополняется.
+                if !remote.dn.trim().is_empty() {
+                    local.dn = remote.dn.clone();
+                } else if local.dn.trim().is_empty() {
+                    local.dn = tpl.dn.clone();
+                }
                 local.k = tpl.k.clone();
                 local.own = MAIN_OWNER.into();
-                local.hue = tpl.hue;
+                local.hue = if remote.hue != 0 { remote.hue } else { tpl.hue };
+                local.av = remote.av.clone();
                 local.left = false;
                 if !remote.d.trim().is_empty() {
                     local.d = remote.d.clone();
@@ -1088,6 +1133,13 @@ fn merge_remote_groups(
                 local.adm.retain(|nick, _| local.m.iter().any(|m| m == nick));
             } else {
                 let mut group = tpl;
+                if !remote.dn.trim().is_empty() {
+                    group.dn = remote.dn;
+                }
+                group.av = remote.av;
+                if remote.hue != 0 {
+                    group.hue = remote.hue;
+                }
                 group.adm = remote.adm.clone();
                 group.adm.remove(MAIN_OWNER);
                 if !remote.d.trim().is_empty() {
@@ -1106,6 +1158,7 @@ fn merge_remote_groups(
                     local.k = if remote.k == "c" { "c".into() } else { "g".into() };
                     local.own = remote.own.clone();
                     local.hue = remote.hue;
+                    local.av = remote.av.clone();
                     local.d = remote.d.clone();
                     local.adm = remote.adm.clone();
                     local.adm.remove(&local.own);
@@ -1127,6 +1180,7 @@ fn merge_remote_groups(
                     local.k = if remote.k == "c" { "c".into() } else { "g".into() };
                     local.own = remote.own.clone();
                     local.hue = remote.hue;
+                    local.av = remote.av.clone();
                     local.d = remote.d.clone();
                     local.adm = remote.adm.clone();
                     local.adm.remove(&local.own);
@@ -1142,6 +1196,7 @@ fn merge_remote_groups(
                 }
                 local.k = if remote.k == "c" { "c".into() } else { "g".into() };
                 local.hue = remote.hue;
+                local.av = remote.av.clone();
                 local.d = remote.d.clone();
                 local.adm = remote.adm.clone();
                 local.adm.remove(&local.own);

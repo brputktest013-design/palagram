@@ -33,6 +33,7 @@ $DATABASE    = rtrim((string)($CONFIG['database_url'] ?? ''), '/');
 $CODE_TTL    = 600;                            // код живёт 10 минут
 $CODE_LEN    = 6;
 $START_BONUS = max(0, (int)($CONFIG['start_bonus'] ?? 150)); // стартовый бонус новым аккаунтам, граммы
+$PREMIUM_PRICE = max(0, (int)($CONFIG['premium_price'] ?? 500)); // цена Premium в граммах
 $ADMIN_TTL   = 8 * 3600;                       // сессия админки
 $API_URL     = 'https://api.telegram.org';
 $DIR         = __DIR__ . '/tgdata';
@@ -1826,6 +1827,7 @@ if ($a === 'account') {
       'deleted' => !empty($acc['deleted']),
       'vf' => array_values(array_filter(is_array($acc['vf'] ?? null) ? $acc['vf'] : [], 'is_string')),
       'name' => (string)($acc['name'] ?? ''),
+      'premium_price' => (int)$PREMIUM_PRICE,
     ],
     'currency' => $CURRENCY,
   ]);
@@ -1971,6 +1973,24 @@ function tg_pretty_variant(string $variant): string {
   return ucwords($text);
 }
 
+/** Допустимый ключ экземпляра подарка в gift_claims/<ник>/<ключ>. */
+function gift_claim_key_param(array $in, string $gid): string {
+  $key = trim((string)($in['key'] ?? $in['claim'] ?? $gid));
+  if ($key === '') $key = $gid;
+  if (strlen($key) > 120 || !preg_match('/^[A-Za-z0-9_~-]+$/', $key)) fail('gift');
+  return $key;
+}
+
+/** Уникальный ключ для новой копии подарка: первый — gid, далее gid~random. */
+function gift_new_claim_key(array $claims, string $gid): string {
+  if (!isset($claims[$gid])) return $gid;
+  for ($i = 0; $i < 50; $i++) {
+    $key = $gid . '~' . bin2hex(random_bytes(3));
+    if (!isset($claims[$key])) return $key;
+  }
+  return $gid . '~' . bin2hex(random_bytes(6));
+}
+
 if ($a === 'gift_buy') {
   $acc = profile_account((string)($in['session'] ?? ''));
   if (!$acc) fail('auth');
@@ -2007,13 +2027,17 @@ if ($a === 'gift_buy') {
     fail('no_money', ['balance' => $balance, 'price' => $price]);
   }
 
-  $claimPath = 'gift_claims/' . $nick . '/' . $gid;
-  [$claimOk, $existing] = fb_request('GET', $claimPath);
-  if (!$claimOk) { unlock($h); fail('buy'); }
-  if (is_array($existing)) { unlock($h); fail('owned'); }
+  [$claimsOk, $ownedClaims] = fb_request('GET', 'gift_claims/' . $nick);
+  if (!$claimsOk) { unlock($h); fail('buy'); }
+  if (!is_array($ownedClaims)) $ownedClaims = [];
+  // Один и тот же подарок можно покупать несколько раз: каждая копия
+  // получает собственный ключ и далее улучшается/дарится отдельно.
+  $claimKey = gift_new_claim_key($ownedClaims, $gid);
+  $claimPath = 'gift_claims/' . $nick . '/' . $claimKey;
 
   $isTg = ((string)($gift['cat'] ?? '') === 'tg' && !empty($gift['tg']));
   $claim = [
+    'key' => $claimKey,
     'id' => (string)($gift['id'] ?? $gid),
     'e' => (string)($gift['e'] ?? '🎁'),
     'n' => (string)($gift['n'] ?? $gid),
@@ -2113,10 +2137,13 @@ if ($a === 'gift_upgrade') {
   if (!$variants) $variants = tg_variant_list($tg);
   if (!$variants) { unlock($h); fail('no_upgrades'); }
 
-  $claimPath = 'gift_claims/' . $nick . '/' . $gid;
+  $claimKey = gift_claim_key_param($in, $gid);
+  $claimPath = 'gift_claims/' . $nick . '/' . $claimKey;
   [$claimOk, $existing] = fb_request('GET', $claimPath);
   if (!$claimOk) { unlock($h); fail('buy'); }
   if (!is_array($existing)) { unlock($h); fail('not_owned'); }
+  $existingId = (string)($existing['id'] ?? '');
+  if ($existingId !== '' && $existingId !== $gid) { unlock($h); fail('not_owned'); }
 
   if ((int)($existing['up'] ?? 0) > 0 || (int)($existing['un'] ?? 0) > 0) {
     unlock($h);
@@ -2139,6 +2166,8 @@ if ($a === 'gift_upgrade') {
   if (!str_ends_with($prefix, '/')) $prefix .= '/';
   $serial = next_collectible_number($gid);
   $updatedClaim = $existing;
+  $updatedClaim['key'] = $claimKey;
+  $updatedClaim['id'] = $gid;
   $updatedClaim['tg'] = $tg;
   $updatedClaim['m'] = $variant;
   $updatedClaim['tgs'] = $prefix . $variant . '.tgs';
@@ -2218,16 +2247,21 @@ if ($a === 'gift_give') {
     fail('user');
   }
 
-  $srcPath = 'gift_claims/' . $nick . '/' . $gid;
+  $claimKey = gift_claim_key_param($in, $gid);
+  $srcPath = 'gift_claims/' . $nick . '/' . $claimKey;
   [$srcOk, $claim] = fb_request('GET', $srcPath);
   if (!$srcOk || !is_array($claim)) { unlock($h); fail('not_owned'); }
-  $dstPath = 'gift_claims/' . $to . '/' . $gid;
-  [$dstOk, $existing] = fb_request('GET', $dstPath);
+  $claimId = (string)($claim['id'] ?? '');
+  if ($claimId !== '' && $claimId !== $gid) { unlock($h); fail('not_owned'); }
+  [$dstOk, $targetClaims] = fb_request('GET', 'gift_claims/' . $to);
   if (!$dstOk) { unlock($h); fail('gift'); }
-  if (is_array($existing)) { unlock($h); fail('target_owned'); }
+  if (!is_array($targetClaims)) $targetClaims = [];
+  $dstKey = gift_new_claim_key($targetClaims, $gid);
+  $dstPath = 'gift_claims/' . $to . '/' . $dstKey;
 
   $given = $claim;
-  $given['id'] = (string)($claim['id'] ?? $gid);
+  $given['key'] = $dstKey;
+  $given['id'] = $claimId !== '' ? $claimId : $gid;
   $given['ts'] = (int)round(microtime(true) * 1000);
   $given['gf'] = $nick;
   unset($given['ps']);
@@ -2245,6 +2279,7 @@ if ($a === 'gift_give') {
   out([
     'ok' => true,
     'to' => $to,
+    'key' => $claimKey,
     'claim' => $given,
   ]);
 }
@@ -2267,13 +2302,15 @@ if ($a === 'gift_status') {
   $current = $all[$num];
   if (!empty($current['blocked'])) { unlock($h); fail('blocked'); }
   if (!empty($current['deleted'])) { unlock($h); fail('deleted'); }
-  if (empty($current['premium'])) { unlock($h); fail('premium'); }
   $nick = strtolower(trim((string)($current['nick'] ?? '')));
   if ($nick === '') { unlock($h); fail('auth'); }
 
-  $claimPath = 'gift_claims/' . $nick . '/' . $gid;
+  $claimKey = gift_claim_key_param($in, $gid);
+  $claimPath = 'gift_claims/' . $nick . '/' . $claimKey;
   [$claimOk, $claim] = fb_request('GET', $claimPath);
   if (!$claimOk || !is_array($claim)) { unlock($h); fail('not_owned'); }
+  $claimId = (string)($claim['id'] ?? '');
+  if ($claimId !== '' && $claimId !== $gid) { unlock($h); fail('not_owned'); }
   [$allOk, $claims] = fb_request('GET', 'gift_claims/' . $nick);
   if (!$allOk) { unlock($h); fail('gift'); }
   if (!is_array($claims)) $claims = [];
@@ -2281,30 +2318,82 @@ if ($a === 'gift_status') {
   $changed = [];
   foreach ($claims as $id => $item) {
     if (!is_array($item)) continue;
-    $was = !empty($item['ps']);
-    if ($id === $gid) continue;
-    if ($was) {
+    if ((string)$id === $claimKey) continue;
+    if (!empty($item['ps'])) {
       $item['ps'] = false;
       $changed[(string)$id] = $item;
     }
   }
   $updated = $claim;
+  $updated['key'] = $claimKey;
+  $updated['id'] = $claimId !== '' ? $claimId : $gid;
   $updated['ps'] = $on;
-  $changed[$gid] = $updated;
+  $changed[$claimKey] = $updated;
   foreach ($changed as $id => $item) {
     $path = 'gift_claims/' . $nick . '/' . (string)$id;
     [$putOk, ] = fb_request('PUT', $path, $item);
     if (!$putOk) { unlock($h); fail('gift'); }
   }
+  $updatedAcc = $current;
+  $activated = false;
+  if ($on && empty($updatedAcc['premium'])) {
+    // Установка подарка в премиум-статус включает Premium.
+    $updatedAcc['premium'] = true;
+    $all[$num] = $updatedAcc;
+    save_accounts($all);
+    $activated = true;
+  }
   unlock($h);
+  if ($activated) fb_sync_account($updatedAcc);
 
   ev('gift', $num, ($on ? 'установил подарок «' : 'убрал из премиум-статуса «')
-    . (string)($updated['n'] ?? $gid) . '»');
+    . (string)($updated['n'] ?? $gid) . '»' . ($activated ? ' · активирован Premium' : ''));
   out([
     'ok' => true,
     'on' => $on,
+    'key' => $claimKey,
     'claim' => $updated,
     'claims' => array_values($changed),
+    'account' => public_acc($updatedAcc),
+    'activated' => $activated,
+  ]);
+}
+
+if ($a === 'premium_buy') {
+  $acc = profile_account((string)($in['session'] ?? ''));
+  if (!$acc) fail('auth');
+  if (!empty($acc['blocked'])) fail('blocked');
+  if (!empty($acc['deleted'])) fail('deleted');
+  $num = (string)($acc['num'] ?? '');
+  if ($num === '') fail('auth');
+  $price = max(0, (int)$PREMIUM_PRICE);
+
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$num])) { unlock($h); fail('auth'); }
+  $current = $all[$num];
+  if (!empty($current['blocked'])) { unlock($h); fail('blocked'); }
+  if (!empty($current['deleted'])) { unlock($h); fail('deleted'); }
+  if (!empty($current['premium'])) { unlock($h); fail('already'); }
+  $balance = max(0, (int)($current['bal'] ?? 0));
+  if ($balance < $price) {
+    unlock($h);
+    fail('no_money', ['balance' => $balance, 'price' => $price]);
+  }
+  $updated = $current;
+  $updated['bal'] = $balance - $price;
+  $updated['premium'] = true;
+  $all[$num] = $updated;
+  save_accounts($all);
+  unlock($h);
+
+  fb_sync_account($updated);
+  ev('premium', $num, 'активирован Premium за ' . fmt_grams($price));
+  out([
+    'ok' => true,
+    'account' => public_acc($updated),
+    'price' => $price,
+    'currency' => $CURRENCY,
   ]);
 }
 

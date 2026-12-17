@@ -740,6 +740,41 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
     return validateGiftNick($('#giftUser').value || '');
   }
 
+  function giftClaimId(key, claim) {
+    if (claim && typeof claim === 'object' && claim.id) return String(claim.id);
+    return String(key || '').split('~')[0];
+  }
+
+  async function giftClaimsOf(nick) {
+    const claims = await fbGet('gift_claims/' + encodeURIComponent(nick)).catch(() => null);
+    return claims && typeof claims === 'object' ? claims : {};
+  }
+
+  function giftUniqueKey(claims, gid) {
+    if (!Object.prototype.hasOwnProperty.call(claims, gid)) return gid;
+    for (let i = 0; i < 50; i++) {
+      const key = gid + '~' + Math.random().toString(36).slice(2, 8);
+      if (!Object.prototype.hasOwnProperty.call(claims, key)) return key;
+    }
+    return gid + '~' + Date.now().toString(36);
+  }
+
+  function giftCopies(claims, gid) {
+    return Object.entries(claims || {}).filter(([key, claim]) => {
+      if (!claim || typeof claim !== 'object') return false;
+      return giftClaimId(key, claim) === gid;
+    });
+  }
+
+  function pickGiftCopy(copies, preferUnupgraded) {
+    if (!copies.length) return null;
+    if (preferUnupgraded) {
+      const base = copies.find(([key, claim]) => Number(claim.up || 0) <= 0 && Number(claim.un || 0) <= 0);
+      if (base) return base;
+    }
+    return copies[copies.length - 1];
+  }
+
   async function grantGift() {
     const nick = giftNick();
     if (!nick) return;
@@ -748,14 +783,15 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
     if (!gift) return toast('Выберите подарок');
     try {
       const isTg = gift.cat === 'tg' && !!gift.tg;
-      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`;
       if (isTg) {
         if (!gift.live) return toast('Сначала выложите подарок в каталог');
         if (tgLeft(gift) <= 0) return toast('Тираж закончился');
-        const existing = await fbGet(claimPath).catch(() => null);
-        if (existing) return toast(`У @${nick} уже есть этот подарок`);
       }
+      const claims = await giftClaimsOf(nick);
+      const key = giftUniqueKey(claims, id);
+      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(key)}`;
       const claim = {
+        key,
         id,
         e: gift.e || '🎁',
         n: gift.n || id,
@@ -773,7 +809,8 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
       }
       await fbPut(claimPath, claim);
       if (isTg) await fbPatch('gifts/' + id, { left: Math.max(0, tgLeft(gift) - 1) });
-      toast('Подарок выдан: @' + nick);
+      const count = giftCopies(claims, id).length + 1;
+      toast('Подарок выдан: @' + nick + (count > 1 ? ` · копия ${count}` : ''));
       await loadGifts();
     } catch (e) { toast(e.message); }
   }
@@ -785,16 +822,16 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
     if (!id) return toast('Выберите подарок');
     if (!confirm(`Изъять «${giftState.gifts[id]?.n || id}» у @${nick}?`)) return;
     try {
-      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(id)}`;
-      if (giftState.gifts[id]?.cat === 'tg') {
-        const existing = await fbGet(claimPath).catch(() => null);
-        if (!existing) return toast(`У @${nick} нет этого подарка`);
-        await fbDelete(claimPath);
-        await tgRestoreTirage(id);
-      } else {
-        await fbDelete(claimPath);
-      }
-      toast('Подарок изъят');
+      const claims = await giftClaimsOf(nick);
+      const copies = giftCopies(claims, id);
+      const picked = pickGiftCopy(copies, false);
+      if (!picked) return toast(`У @${nick} нет этого подарка`);
+      const [key] = picked;
+      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(key)}`;
+      await fbDelete(claimPath);
+      if (giftState.gifts[id]?.cat === 'tg') await tgRestoreTirage(id);
+      const left = Math.max(0, copies.length - 1);
+      toast('Подарок изъят' + (left > 0 ? ` · осталось копий: ${left}` : ''));
       await loadGifts();
     } catch (e) { toast(e.message); }
   }
@@ -855,13 +892,13 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
     const list = [];
     for (const [nick, gifts] of Object.entries(claims)) {
       if (!gifts || typeof gifts !== 'object') continue;
-      for (const [id, claim] of Object.entries(gifts)) {
+      for (const [key, claim] of Object.entries(gifts)) {
         if (!claim || typeof claim !== 'object') continue;
-        if (claim.tg !== g.id && id !== tgGiftId(g)) continue;
+        if (claim.tg !== g.id && giftClaimId(key, claim) !== tgGiftId(g)) continue;
         owners++;
         const up = Number(claim.up || 0) || (Number(claim.un || 0) > 0 ? 1 : 0);
         if (up > 0) upgraded++;
-        list.push({ nick, up, m: claim.m || '' });
+        list.push({ nick, key, up, m: claim.m || '' });
       }
     }
     list.sort((a, b) => b.up - a.up || a.nick.localeCompare(b.nick));
@@ -1121,10 +1158,11 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
         const cur = await fbGet('gifts/' + gid).catch(() => giftState.gifts[gid] || null);
         if (!cur || !cur.live) return toast('Сначала выложите подарок в каталог');
         if (tgLeft(cur) <= 0) return toast('Тираж закончился');
-        const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`;
-        const existing = await fbGet(claimPath).catch(() => null);
-        if (existing) return toast(`У @${nick} уже есть этот подарок`);
+        const claims = await giftClaimsOf(nick);
+        const key = giftUniqueKey(claims, gid);
+        const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(key)}`;
         await fbPut(claimPath, {
+          key,
           id: gid,
           e: g.e || '🎁',
           n: g.n,
@@ -1139,7 +1177,8 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
           bg: tgBackdropSeed(),
         });
         await fbPatch('gifts/' + gid, { left: Math.max(0, tgLeft(cur) - 1) });
-        toast(`Выдан базовый подарок @${nick}: ${g.n}`);
+        const copyCount = giftCopies(claims, gid).length + 1;
+        toast(`Выдан базовый подарок @${nick}: ${g.n}` + (copyCount > 1 ? ` · копия ${copyCount}` : ''));
         await loadGifts();
         await refreshInfo();
       } catch (e) { toast(e.message); }
@@ -1149,11 +1188,14 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
       if (!nick) return;
       if (!variants.length) return toast('У этого подарка нет улучшенных моделей');
       const gid = tgGiftId(g);
-      const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`;
       try {
-        const existing = await fbGet(claimPath).catch(() => null);
-        if (!existing) return toast(`Сначала выдайте базовый подарок @${nick}`);
-        if (Number(existing.up || 0) > 0 || Number(existing.un || 0) > 0) return toast(`Подарок @${nick} уже улучшен`);
+        const claims = await giftClaimsOf(nick);
+        const copies = giftCopies(claims, gid);
+        if (!copies.length) return toast(`Сначала выдайте базовый подарок @${nick}`);
+        const picked = pickGiftCopy(copies, true);
+        const [claimKey, existing] = picked;
+        if (!existing || Number(existing.up || 0) > 0 || Number(existing.un || 0) > 0) return toast(`Все копии @${nick} уже улучшены`);
+        const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(claimKey)}`;
         const variant = tgRandomUpgrade(g);
         if (!variant) return toast('Нет улучшенных моделей');
         const modelPath = tgVariantPath(g, variant);
@@ -1164,6 +1206,8 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
           await fbPut('gift_numbers/' + gid, serial);
         } catch (e) { serial = 0; }
         await fbPatch(claimPath, {
+          key: claimKey,
+          id: gid,
           m: variant,
           tgs: modelPath,
           up: 1,
@@ -1186,12 +1230,16 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
       const gid = tgGiftId(g);
       if (!confirm(`Изъять «${g.n}» у @${nick}?`)) return;
       try {
-        const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(gid)}`;
-        const existing = await fbGet(claimPath).catch(() => null);
-        if (!existing) return toast(`У @${nick} нет этого подарка`);
+        const claims = await giftClaimsOf(nick);
+        const copies = giftCopies(claims, gid);
+        const picked = pickGiftCopy(copies, true);
+        if (!picked) return toast(`У @${nick} нет этого подарка`);
+        const [claimKey] = picked;
+        const claimPath = `gift_claims/${encodeURIComponent(nick)}/${encodeURIComponent(claimKey)}`;
         await fbDelete(claimPath);
         await tgRestoreTirage(gid);
-        toast('Подарок изъят');
+        const left = Math.max(0, copies.length - 1);
+        toast('Подарок изъят' + (left > 0 ? ` · осталось копий: ${left}` : ''));
         await loadGifts();
         await refreshInfo();
       } catch (e) { toast(e.message); }

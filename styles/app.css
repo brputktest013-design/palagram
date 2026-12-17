@@ -177,6 +177,35 @@
     font-size: 13px;
 }
 
+.pbadge.pg {
+    display: inline-grid;
+    place-items: center;
+    width: 17px;
+    height: 17px;
+    border-radius: 5px;
+    overflow: hidden;
+    vertical-align: -3px;
+    background: rgba(255, 255, 255, .08);
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .08);
+}
+
+.pbadge.pg img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    border-radius: 0;
+    margin: 0;
+    max-width: none;
+}
+
+.sn .pbadge.pg {
+    width: 15px;
+    height: 15px;
+    margin-left: 4px;
+    vertical-align: -2px;
+}
+
 .botbadge {
     padding: 2px 5px;
     color: #7dffea;
@@ -2499,6 +2528,20 @@ button.rp span {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac) 16%, transparent);
 }
 
+.gft-mcount {
+    position: absolute;
+    top: 8px;
+    right: 8px;
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--ac) 28%, rgba(0, 0, 0, .55));
+    border: 1px solid color-mix(in srgb, var(--ac) 48%, transparent);
+    color: #fff;
+    font-size: 10px;
+    font-weight: 700;
+    line-height: 1.2;
+}
+
 .gft-mcard.sold {
     opacity: .62;
 }
@@ -2995,6 +3038,41 @@ button.rp span {
     padding: 4px;
 }
 
+
+.gft-copies {
+    display: grid;
+    gap: 7px;
+}
+
+.gft-copies-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--mut);
+}
+
+.gft-copies-head small {
+    font-size: 11px;
+    font-weight: 500;
+}
+
+.gft-copies-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+}
+
+.gft-copy {
+    font-size: 12px;
+}
+
+.gft-buy-extra {
+    display: grid;
+    gap: 8px;
+}
 
 .gft-owned-line {
     text-align: center;
@@ -3495,4 +3573,28 @@ button.rp span {
 @keyframes gftRvSoftIn {
     from { opacity: .65; }
     to { opacity: 1; }
+}
+
+.st-premium-on {
+    align-items: center;
+}
+
+.st-premium-badge {
+    margin-left: auto;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: color-mix(in srgb, #bf5af2 26%, transparent);
+    border: 1px solid color-mix(in srgb, #bf5af2 50%, transparent);
+    color: #e5c8ff;
+    font-size: 10px;
+    font-weight: 700;
+    white-space: nowrap;
+}
+
+.st-premium-confirm {
+    margin: 0 0 10px;
+}
+
+.st-premium-error {
+    padding: 0 2px 10px;
 }

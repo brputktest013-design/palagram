@@ -92,6 +92,16 @@ pub(super) fn message_view(
     let sender_hue = ctx
         .state
         .with(|state| state.users.get(&message.f).map(|user| user.hue).unwrap_or(0));
+    let sender_premium = ctx.state.with(|state| {
+        let premium = state
+            .users
+            .get(&message.f)
+            .is_some_and(|user| user.prem && !user.del);
+        if !premium {
+            return None;
+        }
+        Some(state.premium_gift_for(me, &message.f))
+    });
     let tick = if own {
         if !group && !message.rd {
             " ✓"
@@ -121,6 +131,11 @@ pub(super) fn message_view(
                 {sender}
                 {if let Some(tag) = sender_tag {
                     view! { <span class="gtag">{tag}</span> }.into_any()
+                } else {
+                    ().into_any()
+                }}
+                {if let Some(gift) = sender_premium.as_ref() {
+                    premium_badge_view(gift.as_ref())
                 } else {
                     ().into_any()
                 }}
