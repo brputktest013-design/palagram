@@ -252,7 +252,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
     const map = {
       pass: 'Неверный пароль',
       auth: 'Нужен вход',
-      nick: 'Ник: 1–5 символов, латиница, цифры и _',
+      nick: 'Ник: 3–32 символа, латиница, цифры и _',
       nick_busy: 'Этот ник уже занят',
       name: 'Имя: от 1 до 40 символов',
       text: 'Текст: от 1 до 2000 символов',
@@ -730,8 +730,8 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
 
   function validateGiftNick(raw) {
     const nick = String(raw || '').trim().replace(/^@/, '').toLowerCase();
-    if (!/^[a-z0-9_]{1,5}$/.test(nick)) {
-      toast('Ник: 1–5 символов, латиница, цифры и _');
+    if (!/^[a-z0-9_]{3,32}$/.test(nick)) {
+      toast('Ник: 3–32 символа, латиница, цифры и _');
       return '';
     }
     if (!giftState.users.includes(nick) && !confirm('Пользователь @' + nick + ' ещё не появлялся в Palagram. Выдать всё равно?')) return '';
@@ -1059,7 +1059,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
       </div>
       <label class="lb">Выдача и улучшение — только админ</label>
       <div class="row">
-        <input class="fld" id="gmNick" list="giftUsers" placeholder="Ник в Palagram (1–5)" style="flex:1;min-width:130px;padding:10px">
+        <input class="fld" id="gmNick" list="giftUsers" placeholder="Ник в Palagram (3–32)" style="flex:1;min-width:130px;padding:10px">
         <button class="btn sm" id="gmGrant">Выдать базовый</button>
         <button class="btn sm" id="gmUpgrade">Улучшить</button>
         <button class="btn dg sm" id="gmRevoke">Изъять</button>
@@ -1449,7 +1449,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
               <div class="sub" id="zipStatus" style="margin-top:6px">ZIP с .tgs, .webp, .png или .jpg. Каждый файл станет отдельным подарком, картинки сохранятся на сервере.</div>
               <div class="sub" style="margin:16px 0 8px">Выдать или изъять подарок</div>
               <div class="row">
-                <input class="fld" id="giftUser" list="giftUsers" placeholder="Ник в Palagram (1–5)" style="flex:1;padding:10px">
+                <input class="fld" id="giftUser" list="giftUsers" placeholder="Ник в Palagram (3–32)" style="flex:1;padding:10px">
                 <datalist id="giftUsers"></datalist>
                 <select class="fld" id="giftPick" style="flex:1;padding:10px"></select>
               </div>
@@ -1854,11 +1854,11 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
       </div>
       <label class="lb">Выдать юзернейм этому аккаунту</label>
       <div class="row">
-        <input class="fld" id="uNewNick" maxlength="5" placeholder="Новый ник" style="flex:1">
+        <input class="fld" id="uNewNick" maxlength="32" placeholder="Новый ник" style="flex:1">
         <button class="btn sm" data-issue-nick>Выдать ник</button>
       </div>
       <label class="lb">Ник</label>
-      <input class="fld" id="uNick" maxlength="5" value="${esc(u.nick)}">
+      <input class="fld" id="uNick" maxlength="32" value="${esc(u.nick)}">
       <label class="lb">Имя</label>
       <input class="fld" id="uName" maxlength="40" value="${esc(u.name)}">
       <label class="lb">Ранг</label>

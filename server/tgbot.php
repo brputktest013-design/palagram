@@ -682,7 +682,7 @@ function new_num(string $countryId = ''): ?string {
   return null;
 }
 function valid_nick(string $nick): bool {
-  return (bool)preg_match('/^[A-Za-z0-9_]{1,5}$/', $nick);
+  return (bool)preg_match('/^[A-Za-z0-9_]{3,32}$/', $nick);
 }
 function new_nick(string $num): string {
   $base = 'p' . substr($num, -4);
@@ -1108,7 +1108,7 @@ function bot_buy_nick(string $chat, string $value): void {
   if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
   if (!empty($acc['deleted'])) { bot_send($chat, '🗑 Аккаунт удалён.'); return; }
   $value = ltrim(trim($value), '@');
-  if (!valid_nick($value)) { bot_send($chat, 'Ник: 1–5 символов, латиница, цифры и «_».'); return; }
+  if (!valid_nick($value)) { bot_send($chat, 'Ник: 3–32 символа, латиница, цифры и «_».'); return; }
   $l = lots();
   $key = strtolower($value);
   $lot = $l['nicks'][$key] ?? null;
@@ -1233,7 +1233,7 @@ function handle_message(array $m): void {
       $nick = ltrim($txt, '@');
       $acc = acc_by_chat($chat);
       if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
-      if (!valid_nick($nick)) { bot_send($chat, 'Ник: 1–5 символов, только латиница, цифры и «_».'); return; }
+      if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–32 символа, только латиница, цифры и «_».'); return; }
       $other = acc_by_nick($nick);
       if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
       if (nick_lot_guard($chat, $nick)) return;
@@ -1309,7 +1309,7 @@ function handle_message(array $m): void {
     $nick = ltrim(trim($mNick[1]), '@');
     $acc = acc_by_chat($chat);
     if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
-    if (!valid_nick($nick)) { bot_send($chat, 'Ник: 1–5 символов, только латиница, цифры и «_».'); return; }
+    if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–32 символа, только латиница, цифры и «_».'); return; }
     $other = acc_by_nick($nick);
     if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
     if (nick_lot_guard($chat, $nick)) return;
@@ -1333,7 +1333,7 @@ function handle_message(array $m): void {
     bot_buy_number($chat, $mBuyNum[1]);
     return;
   }
-  if (preg_match('/^\/buy_nick(?:@\w+)?\s+@?([A-Za-z0-9_]{1,5})/u', $txt, $mBuyNick)) {
+  if (preg_match('/^\/buy_nick(?:@\w+)?\s+@?([A-Za-z0-9_]{3,32})/u', $txt, $mBuyNick)) {
     bot_buy_nick($chat, $mBuyNick[1]);
     return;
   }
