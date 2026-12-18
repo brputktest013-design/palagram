@@ -2208,8 +2208,11 @@ if ($a === 'gift_upgrade') {
   $updatedClaim['up'] = 1;
   $updatedClaim['un'] = $level;
   $updatedClaim['num'] = $serial;
-  // Фон выбирается независимо от выпавшей модели.
-  $updatedClaim['bg'] = (string)random_int(100000, 999999);
+  // Фон не зависит от модели и сохраняется при улучшении. Seed выдаём
+  // только старым записям, у которых поля bg ещё нет.
+  if (!isset($updatedClaim['bg']) || trim((string)$updatedClaim['bg']) === '') {
+    $updatedClaim['bg'] = (string)random_int(100000, 999999);
+  }
   $updatedClaim['n'] = (string)($gift['n'] ?? ($existing['n'] ?? $gid))
     . ' · ' . tg_pretty_variant($variant);
   $updatedClaim['ts'] = (int)round(microtime(true) * 1000);

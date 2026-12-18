@@ -1176,9 +1176,3 @@ background:radial-gradient(ellipse 38% 26% at 30% 24%,rgba(255,255,255,.55),tran
 .gft-givebox{display:flex;flex-direction:column;gap:8px;margin-top:2px}
 .gft-giveinput{width:100%}
 .gft-givehint{font-size:11.5px;line-height:1.35;color:var(--mut)}
-.pgift{display:flex;align-items:center;gap:12px;margin:10px 0 2px;padding:10px 12px;border-radius:20px;background:linear-gradient(135deg,color-mix(in srgb,var(--ac) 24%,transparent),rgba(255,255,255,.04));border:1px solid color-mix(in srgb,var(--ac) 45%,transparent);box-shadow:inset 0 1px 0 rgba(255,255,255,.18),0 14px 30px -22px #000}
-.pgift-art{flex:none;width:64px;height:64px;border-radius:18px;overflow:hidden}
-.pgift-art .gft-art{width:64px;height:64px;border:0;border-radius:18px}
-.pgift-info{min-width:0;display:flex;flex-direction:column;gap:2px}
-.pgift-info b{font-size:13px;color:#fff}
-.pgift-info span{font-size:12px;color:var(--mut);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}

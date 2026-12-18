@@ -45,6 +45,8 @@ struct Ctx {
     viewer: RwSignal<Option<Media>>,
     upgrade: RwSignal<Option<UpgradeAnim>>,
     upgrade_skip: RwSignal<bool>,
+    /// Подарок, который нужно открыть в карточке при следующем открытии вкладки подарков.
+    gift_focus: RwSignal<Option<(String, Option<String>)>>,
 }
 
 /// Состояние Telegram-анимации улучшения подарка.
@@ -987,6 +989,63 @@ fn gift_variants(gift: &Gift) -> Vec<String> {
     }
 }
 
+fn claim_variants(state: &AppState, claim: &GiftClaim) -> Vec<String> {
+    if let Some(gift) = state.gifts.get(&claim.id) {
+        let list = gift_variants(gift);
+        if !list.is_empty() {
+            return list;
+        }
+    }
+    let tg = if claim.tg.trim().is_empty() {
+        gift_short(&claim.id).unwrap_or("").to_string()
+    } else {
+        claim.tg.clone()
+    };
+    gift_catalog::variants_for(&tg)
+}
+
+fn claim_status_label(state: &AppState, claim: &GiftClaim) -> (bool, String) {
+    let can_upgrade =
+        claim.up == 0 && claim.un == 0 && !claim_variants(state, claim).is_empty();
+    let status = if can_upgrade {
+        "Улучшить".to_string()
+    } else if claim.up > 0 || claim.un > 0 {
+        if claim.num > 0 {
+            format!("улучшен · №{}", claim.num)
+        } else {
+            "улучшен".to_string()
+        }
+    } else {
+        "в коллекции".to_string()
+    };
+    (can_upgrade, status)
+}
+
+/// Карточка подарка для записи из коллекции, даже если подарок больше не в каталоге.
+fn gift_from_claim(claim: &GiftClaim) -> Gift {
+    let tg = if claim.tg.trim().is_empty() {
+        gift_short(&claim.id).unwrap_or("").to_string()
+    } else {
+        claim.tg.clone()
+    };
+    Gift {
+        id: claim.id.clone(),
+        e: claim.e.clone(),
+        n: claim.n.clone(),
+        img: claim.img.clone(),
+        live: true,
+        ts: claim.ts,
+        tg: tg.clone(),
+        base: gift_base_tgs(&claim.id),
+        up: if tg.is_empty() {
+            String::new()
+        } else {
+            format!("models/{tg}/")
+        },
+        ..Default::default()
+    }
+}
+
 /// Палитры и мотивы фона в духе подарочных карточек Telegram.
 const GIFT_THEMES: [(&str, &str, &str, &str); 12] = [
     ("#5b21b6", "#be185d", "#fbbf24", "gft-dots"),
@@ -1396,10 +1455,10 @@ fn premium_badge_view(claim: Option<&GiftClaim>) -> AnyView {
                 } else {
                     claim.e.clone()
                 };
-                view! { <span class="pbadge pg" title=title>{emoji}</span> }.into_any()
+                view! { <span class="pbadge pbg" title=title>{emoji}</span> }.into_any()
             } else {
                 view! {
-                    <span class="pbadge pg" title=title>
+                    <span class="pbadge pbg" title=title>
                         <img src=img alt=""/>
                     </span>
                 }
@@ -1518,6 +1577,7 @@ pub fn app_root() -> impl IntoView {
     let viewer = RwSignal::new(None::<Media>);
     let upgrade = RwSignal::new(None::<UpgradeAnim>);
     let upgrade_skip = RwSignal::new(false);
+    let gift_focus = RwSignal::new(None::<(String, Option<String>)>);
     let ctx = Ctx {
         state,
         me,
@@ -1528,6 +1588,7 @@ pub fn app_root() -> impl IntoView {
         viewer,
         upgrade,
         upgrade_skip,
+        gift_focus,
     };
     provide_context(ctx);
     crate::firebase::start(state, me);
@@ -2998,7 +3059,6 @@ fn ProfileBody(me: String) -> impl IntoView {
                         ().into_any()
                     }}
                 </div>
-                <PremiumStatusCard name=me.clone()/>
                 <div class="pacts">
                     <button class="pact" on:click=move |_| ctx.modal.set(Some(Modal::EditProfile))>
                         {icon("pencil", 22, false)}<span>"Изменить"</span>
@@ -3151,7 +3211,15 @@ fn ProfileBody(me: String) -> impl IntoView {
                         </span>
                     </div>
                     {move || {
-                        let gifts = ctx.state.with(|s| s.my_gifts.clone());
+                        let gifts: Vec<(GiftClaim, bool, String)> = ctx.state.with(|s| {
+                            s.my_gifts
+                                .iter()
+                                .map(|claim| {
+                                    let (can_upgrade, status) = claim_status_label(s, claim);
+                                    (claim.clone(), can_upgrade, status)
+                                })
+                                .collect()
+                        });
                         if gifts.is_empty() {
                             view! {
                                 <div class="gft-empty">
@@ -3161,15 +3229,34 @@ fn ProfileBody(me: String) -> impl IntoView {
                             .into_any()
                         } else {
                             view! {
-                                <div class="gft-row">
+                                <div class="gft-grid">
                                     {gifts
                                         .into_iter()
-                                        .map(|gift| {
+                                        .map(|(gift, can_upgrade, status)| {
+                                            let gid = gift.id.clone();
+                                            let key = gift.key_or_id();
+                                            let title = if gift.n.trim().is_empty() {
+                                                "Подарок".to_string()
+                                            } else {
+                                                gift.n.clone()
+                                            };
                                             view! {
-                                                <div class="gft-mini" title=gift.n.clone()>
+                                                <button
+                                                    class="gft-card on gft-card-btn"
+                                                    type="button"
+                                                    title="Открыть карточку подарка"
+                                                    on:click=move |_| {
+                                                        ctx.gift_focus
+                                                            .set(Some((gid.clone(), Some(key.clone()))));
+                                                        ctx.modal.set(Some(Modal::Gifts));
+                                                    }
+                                                >
                                                     {gift_claim_art(&gift, "gft-art")}
-                                                    <span>{gift.n.clone()}</span>
-                                                </div>
+                                                    <b>{title}</b>
+                                                    <small class=if can_upgrade { "gft-up" } else { "" }>
+                                                        {status}
+                                                    </small>
+                                                </button>
                                             }
                                         })
                                         .collect_view()}
@@ -3180,10 +3267,13 @@ fn ProfileBody(me: String) -> impl IntoView {
                     }}
                     <button
                         class="rw"
-                        on:click=move |_| ctx.modal.set(Some(Modal::Gifts))
+                        on:click=move |_| {
+                            ctx.gift_focus.set(None);
+                            ctx.modal.set(Some(Modal::Gifts));
+                        }
                     >
                         <i class="ri" style="--c:#ffd166">"🎁"</i>
-                        <span>"Все подарки"<small>"Маркет и моя коллекция"</small></span>
+                        <span>"Все подарки"<small>"Карточки, улучшение и маркет"</small></span>
                     </button>
                 </div>
                 <div class="cap">"ЗАКЛАДКИ"</div>
@@ -3429,10 +3519,8 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
     } else {
         let loop_stopped = stopped.clone();
         let loop_variants = variants.clone();
-        let loop_bg = bg_seed.clone();
         let loop_landed_bg = landed_bg.clone();
         spawn_local(async move {
-            let mut tick: usize = 0;
             // Быстрое вращение, пока сервер не вернул модель и не прошло ~1.45 c.
             loop {
                 if loop_stopped.load(Ordering::Relaxed) {
@@ -3447,12 +3535,9 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
                 if loop_stopped.load(Ordering::Relaxed) {
                     return;
                 }
-                tick = tick.wrapping_add(1);
                 idx.update(|i| *i = (*i + 1) % len);
                 let i = idx.get_untracked();
                 cur_v.set(loop_variants[i].clone());
-                // Фон крутится независимо от модели.
-                cur_bg.set(format!("spin:{loop_bg}:{tick}"));
                 prev_v.set(loop_variants[(i + len - 1) % len].clone());
                 next_v.set(loop_variants[(i + 1) % len].clone());
             }
@@ -3472,7 +3557,6 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
                 if loop_stopped.load(Ordering::Relaxed) {
                     return;
                 }
-                tick = tick.wrapping_add(1);
                 let i = if k + 1 == steps {
                     target_idx
                 } else {
@@ -3488,8 +3572,6 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
                     if !final_bg.trim().is_empty() {
                         cur_bg.set(final_bg);
                     }
-                } else {
-                    cur_bg.set(format!("spin:{loop_bg}:{tick}"));
                 }
                 prev_v.set(loop_variants[(i + len - 1) % len].clone());
                 next_v.set(loop_variants[(i + 1) % len].clone());
@@ -3509,7 +3591,10 @@ fn GiftUpgradeSpin(state: UpgradeSpinState) -> impl IntoView {
         .collect_view();
     let model_count = variants.len();
     let gid_style = gift_id.clone();
-    let hero_style = move || gift_theme_style_for(&gid_style, 0, &cur_bg.get());
+    // Фон во время улучшения фиксирован и не меняется вместе с моделью.
+    // Уровень 1 нужен, чтобы у каталожных подарков сразу показывался
+    // настоящий backdrop, а не дефолтный градиент.
+    let hero_style = move || gift_theme_style_for(&gid_style, 1, &cur_bg.get());
     let model_label = move || {
         let v = cur_v.get();
         if v.is_empty() {
@@ -3721,6 +3806,18 @@ fn gift_market_view(
         })
         .map(|gift| gift.id.clone())
         .collect();
+    let mut upgradable_keys: HashMap<String, String> = HashMap::new();
+    for gift in &catalog {
+        if !upgradable_ids.contains(&gift.id) {
+            continue;
+        }
+        if let Some(claim) = mine
+            .iter()
+            .find(|claim| claim.id == gift.id && claim.up == 0 && claim.un == 0)
+        {
+            upgradable_keys.insert(gift.id.clone(), claim.key_or_id());
+        }
+    }
     let live_count = catalog.len();
     let q = query.get().trim().to_lowercase();
     let has_query = !q.is_empty();
@@ -3746,7 +3843,14 @@ fn gift_market_view(
                 <small>"граммы"</small>
             </div>
 
-            <div class="gft-sec">"Мои подарки"</div>
+            <div class="gft-sec-row">
+                <div class="gft-sec">"Мои подарки"</div>
+                {if mine_empty {
+                    ().into_any()
+                } else {
+                    view! { <span class="gft-sec-note">"нажмите на подарок"</span> }.into_any()
+                }}
+            </div>
             {if mine_empty {
                 view! {
                     <div class="gft-empty">
@@ -3885,13 +3989,14 @@ fn gift_market_view(
                                     "Купить".to_string()
                                 };
                                 let gid = gift.id.clone();
+                                let upgrade_key = upgradable_keys.get(&gid).cloned();
                                 view! {
                                     <button
                                         class=card_class
                                         type="button"
                                         on:click=move |_| {
                                             selected.set(Some(gid.clone()));
-                                            selected_claim.set(None);
+                                            selected_claim.set(upgrade_key.clone());
                                             confirm.set(false);
                                             buy_error.set(String::new());
                                             confirm_upgrade.set(false);
@@ -4225,43 +4330,6 @@ fn GiftActionsCard(gid: String, claim: GiftClaim) -> impl IntoView {
                 }
             }}
         </div>
-    }
-}
-
-/// Компактный премиум-статус с подарком (показывается в профиле владельца).
-#[component]
-fn PremiumStatusCard(name: String) -> impl IntoView {
-    let ctx = expect_context::<Ctx>();
-    view! {
-        {move || {
-            let me_now = ctx.me.get().unwrap_or_default();
-            let found = ctx.state.with(|s| {
-                if s.users.get(&name).is_some_and(|user| user.del) {
-                    return None;
-                }
-                let list = if !me_now.is_empty() && name.eq_ignore_ascii_case(&me_now) {
-                    s.my_gifts.clone()
-                } else {
-                    s.claims_for(&name)
-                };
-                list.into_iter().find(|claim| claim.ps)
-            });
-            match found {
-                None => ().into_any(),
-                Some(claim) => {
-                    view! {
-                        <div class="pgift glass" title=claim.n.clone()>
-                            <div class="pgift-art">{gift_claim_stage_art(&claim)}</div>
-                            <div class="pgift-info">
-                                <b>"★ Premium-статус"</b>
-                                <span>{claim.n.clone()}</span>
-                            </div>
-                        </div>
-                    }
-                    .into_any()
-                }
-            }
-        }}
     }
 }
 
@@ -4629,7 +4697,7 @@ fn gift_detail_view(
                 }
             >
                 {icon("back", 14, false)}
-                <span>"К маркету"</span>
+                <span>"К подаркам"</span>
             </button>
             <div class=stage_class style=stage_style>
                 {art}
@@ -4890,9 +4958,11 @@ fn gift_detail_view(
 #[component]
 fn GiftsModal() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
+    let focus = ctx.gift_focus.get_untracked();
+    ctx.gift_focus.set(None);
     let query = RwSignal::new(String::new());
-    let selected = RwSignal::new(None::<String>);
-    let selected_claim = RwSignal::new(None::<String>);
+    let selected = RwSignal::new(focus.as_ref().map(|(gid, _)| gid.clone()));
+    let selected_claim = RwSignal::new(focus.and_then(|(_, key)| key));
     let confirm = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let buy_error = RwSignal::new(String::new());
@@ -4908,17 +4978,18 @@ fn GiftsModal() -> impl IntoView {
                 let balance = state.users.get(&me).map(|user| user.bal).unwrap_or(0);
                 let mine = state.my_gifts.clone();
                 if let Some(gid) = selected.get() {
+                    let owned_claims: Vec<GiftClaim> = mine
+                        .iter()
+                        .filter(|claim| claim.id == gid)
+                        .cloned()
+                        .collect();
                     if let Some(gift) = state
                         .gifts
                         .get(&gid)
-                        .filter(|gift| gift.live)
                         .cloned()
+                        .or_else(|| owned_claims.first().map(gift_from_claim))
+                        .filter(|gift| gift.live || !owned_claims.is_empty())
                     {
-                        let owned_claims: Vec<GiftClaim> = mine
-                            .iter()
-                            .filter(|claim| claim.id == gift.id)
-                            .cloned()
-                            .collect();
                         let owners = state
                             .gift_claims
                             .values()
@@ -6659,7 +6730,6 @@ fn ProfileModal(name: String) -> impl IntoView {
                         ().into_any()
                     }}
                 </div>
-                <PremiumStatusCard name=name.clone()/>
                 <div class="pacts">
                     {if deleted {
                         view! {

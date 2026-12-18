@@ -177,9 +177,10 @@
     font-size: 13px;
 }
 
-.pbadge.pg {
+.pbadge.pbg {
     display: inline-grid;
     place-items: center;
+    flex: none;
     width: 17px;
     height: 17px;
     border-radius: 5px;
@@ -189,7 +190,7 @@
     box-shadow: 0 0 0 1px rgba(255, 255, 255, .08);
 }
 
-.pbadge.pg img {
+.pbadge.pbg img {
     display: block;
     width: 100%;
     height: 100%;
@@ -199,7 +200,7 @@
     max-width: none;
 }
 
-.sn .pbadge.pg {
+.sn .pbadge.pbg {
     width: 15px;
     height: 15px;
     margin-left: 4px;
@@ -222,6 +223,12 @@
 
 .pname .uname {
     justify-content: center;
+    flex-wrap: nowrap;
+    max-width: 100%;
+}
+
+.pname .uname .nm-txt {
+    min-width: 0;
 }
 
 .ch .uname .nm-txt {
@@ -3165,9 +3172,7 @@ button.rp span {
     padding: calc(14px + env(safe-area-inset-top, 0px)) 12px
         calc(14px + env(safe-area-inset-bottom, 0px));
     overflow: hidden;
-    background: rgba(4, 4, 10, .72);
-    -webkit-backdrop-filter: blur(14px) saturate(130%);
-    backdrop-filter: blur(14px) saturate(130%);
+    background: rgba(4, 4, 10, .84);
     animation: gftRvOverlayIn .2s ease both;
 }
 
@@ -3293,8 +3298,8 @@ button.rp span {
     aspect-ratio: 1 / 1;
     object-fit: contain;
     pointer-events: none;
-    will-change: transform, filter, opacity;
-    filter: blur(2px) drop-shadow(0 16px 20px rgba(0, 0, 0, .3));
+    will-change: transform, opacity;
+    filter: blur(1.2px) drop-shadow(0 14px 18px rgba(0, 0, 0, .28));
     animation: gftRvReel .15s linear infinite;
 }
 
@@ -3454,7 +3459,7 @@ button.rp span {
 
 .gft-rv-reel-text {
     animation: gftRvTextFlicker .11s linear infinite alternate;
-    will-change: transform, filter, opacity;
+    will-change: transform, opacity;
 }
 
 .gft-rv-pending {
@@ -3492,8 +3497,6 @@ button.rp span {
 }
 
 .lite .gft-rv-overlay {
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
     background: rgba(4, 4, 10, .9);
 }
 
@@ -3524,17 +3527,14 @@ button.rp span {
 @keyframes gftRvReel {
     0% {
         transform: translateX(20%) rotate(1.6deg) scale(.94);
-        filter: blur(4.5px) drop-shadow(0 16px 20px rgba(0, 0, 0, .3));
         opacity: .8;
     }
     50% {
         transform: translateX(-2%) rotate(0deg) scale(1);
-        filter: blur(1.2px) drop-shadow(0 16px 20px rgba(0, 0, 0, .3));
         opacity: 1;
     }
     100% {
         transform: translateX(-20%) rotate(-1.6deg) scale(.96);
-        filter: blur(4.5px) drop-shadow(0 16px 20px rgba(0, 0, 0, .3));
         opacity: .78;
     }
 }
@@ -3550,8 +3550,8 @@ button.rp span {
 }
 
 @keyframes gftRvTextFlicker {
-    from { opacity: .55; transform: translateY(1.5px); filter: blur(1.1px); }
-    to { opacity: 1; transform: translateY(-1px); filter: blur(.2px); }
+    from { opacity: .55; transform: translateY(1.5px); }
+    to { opacity: 1; transform: translateY(-1px); }
 }
 
 @keyframes gftRvLand {
