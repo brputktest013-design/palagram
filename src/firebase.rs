@@ -4,6 +4,7 @@
 //! вход — анонимный или по ключу, который выдаёт Telegram-бот после проверки кода.
 //! Если конфига нет или он пустой, приложение остаётся полностью локальным.
 
+use futures_util::future::join_all;
 use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -556,26 +557,58 @@ async fn get_rtdb<T: DeserializeOwned>(url: &str) -> Result<Option<T>, String> {
         .map_err(|error| format!("Разбор Firebase: {error}"))
 }
 
-async fn put_rtdb(
-    base: &str,
+fn rtdb_or_default<T: DeserializeOwned + Default>(
+    result: Result<Option<Value>, String>,
+) -> Result<T, String> {
+    match result? {
+        None | Some(Value::Null) => Ok(T::default()),
+        Some(value) => serde_json::from_value(value)
+            .map_err(|error| format!("Разбор Firebase: {error}")),
+    }
+}
+
+/// Ставит изменившиеся пути в общую пачку для одного multi-path PATCH.
+fn queue_rtdb_update(
+    updates: &mut Vec<(String, u64, String, Value)>,
+    sent: &HashMap<String, u64>,
     path: &str,
-    value: &Value,
-    sent: &mut HashMap<String, u64>,
+    value: Value,
 ) -> Result<(), String> {
-    let raw = serde_json::to_string(value).map_err(|error| error.to_string())?;
+    let raw = serde_json::to_string(&value).map_err(|error| error.to_string())?;
     let key = format!("rtdb/{path}");
     let signature = hash(&raw);
     if sent.get(&key) == Some(&signature) {
         return Ok(());
     }
-    let url = format!("{base}/{path}");
+    let clean = path.strip_suffix(".json").unwrap_or(path).to_string();
+    updates.push((key, signature, clean, value));
+    Ok(())
+}
+
+/// Отправляет все накопленные изменения одним атомарным PATCH к корню /palagram.
+async fn flush_rtdb_updates(
+    base: &str,
+    updates: &[(String, u64, String, Value)],
+    sent: &mut HashMap<String, u64>,
+) -> Result<(), String> {
+    if updates.is_empty() {
+        return Ok(());
+    }
+    let mut body = serde_json::Map::new();
+    for (_, _, path, value) in updates {
+        let relative = path.strip_prefix("palagram/").unwrap_or(path);
+        body.insert(relative.to_string(), value.clone());
+    }
+    let url = format!("{base}/palagram.json");
     send(
-        Request::put(&url)
-            .json(value)
+        Request::patch(&url)
+            .json(&Value::Object(body))
             .map_err(|error| error.to_string())?,
     )
     .await?;
-    sent.insert(key, signature);
+    for (key, signature, _, _) in updates {
+        sent.insert(key.clone(), *signature);
+    }
     Ok(())
 }
 
@@ -586,28 +619,32 @@ async fn sync_rtdb(
     config: &Config,
 ) -> Result<(), String> {
     let base = config.database_url.trim_end_matches('/');
-    let users: HashMap<String, User> = get_rtdb(&format!("{base}/palagram/users.json"))
-        .await?
-        .unwrap_or_default();
-    let posts: HashMap<String, Post> = get_rtdb(&format!("{base}/palagram/posts.json"))
-        .await?
-        .unwrap_or_default();
+    let urls = [
+        format!("{base}/palagram/users.json"),
+        format!("{base}/palagram/posts.json"),
+        format!("{base}/palagram/messages.json"),
+        format!("{base}/palagram/gifts.json"),
+        format!("{base}/palagram/gift_claims.json"),
+        format!("{base}/palagram/verifications.json"),
+        format!("{base}/palagram/accounts.json"),
+        format!("{base}/palagram/groups.json"),
+        format!("{base}/palagram/group_tags.json"),
+    ];
+    // Все узлы RTDB читаются параллельно — один RTT вместо девяти.
+    let reads = join_all(urls.iter().map(|url| get_rtdb::<Value>(url))).await;
+    let mut reads = reads.into_iter();
+    let users: HashMap<String, User> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
+    let posts: HashMap<String, Post> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
     let messages: HashMap<String, HashMap<String, Msg>> =
-        get_rtdb(&format!("{base}/palagram/messages.json"))
-            .await?
-            .unwrap_or_default();
-    let mut gifts: HashMap<String, Gift> = get_rtdb(&format!("{base}/palagram/gifts.json"))
-        .await?
-        .unwrap_or_default();
+        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
+    let mut gifts: HashMap<String, Gift> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
     for (id, gift) in gifts.iter_mut() {
         if gift.id.is_empty() {
             gift.id = id.clone();
         }
     }
     let claims: HashMap<String, HashMap<String, GiftClaim>> =
-        get_rtdb(&format!("{base}/palagram/gift_claims.json"))
-            .await?
-            .unwrap_or_default();
+        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
     let mut gift_claims: HashMap<String, Vec<GiftClaim>> = HashMap::new();
     for (nick, list) in claims {
         let mut items: Vec<GiftClaim> = list
@@ -626,25 +663,17 @@ async fn sync_rtdb(
         gift_claims.insert(nick, items);
     }
     let mut verifications: HashMap<String, Verification> =
-        get_rtdb(&format!("{base}/palagram/verifications.json"))
-            .await?
-            .unwrap_or_default();
+        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
     for (id, verification) in verifications.iter_mut() {
         if verification.id.is_empty() {
             verification.id = id.clone();
         }
     }
     let balances: HashMap<String, AccountMirror> =
-        get_rtdb(&format!("{base}/palagram/accounts.json"))
-            .await?
-            .unwrap_or_default();
-    let remote_groups: HashMap<String, Group> = get_rtdb(&format!("{base}/palagram/groups.json"))
-        .await?
-        .unwrap_or_default();
+        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
+    let remote_groups: HashMap<String, Group> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
     let remote_tags: HashMap<String, HashMap<String, String>> =
-        get_rtdb(&format!("{base}/palagram/group_tags.json"))
-            .await?
-            .unwrap_or_default();
+        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
     let me_pid = state.with_untracked(|s| {
         s.users
             .get(me)
@@ -795,25 +824,25 @@ async fn sync_rtdb(
     let me = final_me.as_str();
     let snapshot = state.get_untracked();
     let mut sent = load_sent();
+    // Все изменившиеся узлы отправляются одним multi-path PATCH.
+    let mut updates: Vec<(String, u64, String, Value)> = Vec::new();
     if let Some(user) = snapshot.users.get(me) {
         let value = serde_json::to_value(user).map_err(|error| error.to_string())?;
-        put_rtdb(
-            base,
+        queue_rtdb_update(
+            &mut updates,
+            &sent,
             &format!("palagram/users/{}.json", enc(me)),
-            &value,
-            &mut sent,
-        )
-        .await?;
+            value,
+        )?;
     }
     for post in snapshot.feed.iter().rev().take(200) {
         let value = serde_json::to_value(post).map_err(|error| error.to_string())?;
-        put_rtdb(
-            base,
+        queue_rtdb_update(
+            &mut updates,
+            &sent,
             &format!("palagram/posts/{}.json", post.id),
-            &value,
-            &mut sent,
-        )
-        .await?;
+            value,
+        )?;
     }
     for (chat, messages) in snapshot.msgs.iter() {
         let mine = chat.starts_with('#') || chat.split('|').any(|part| part == me);
@@ -823,13 +852,12 @@ async fn sync_rtdb(
         let chat_id = hex(chat);
         for msg in messages.iter().rev().take(200) {
             let value = serde_json::to_value(msg).map_err(|error| error.to_string())?;
-            put_rtdb(
-                base,
+            queue_rtdb_update(
+                &mut updates,
+                &sent,
                 &format!("palagram/messages/{chat_id}/{}.json", msg.id),
-                &value,
-                &mut sent,
-            )
-            .await?;
+                value,
+            )?;
         }
     }
     for group in snapshot.groups.values() {
@@ -841,15 +869,15 @@ async fn sync_rtdb(
             || (group.is_builtin() && group.can_edit_info(me));
         if can_push_meta {
             let value = group_meta_value(group)?;
-            put_rtdb(
-                base,
+            queue_rtdb_update(
+                &mut updates,
+                &sent,
                 &format!("palagram/groups/{}.json", enc(&group.id)),
-                &value,
-                &mut sent,
-            )
-            .await?;
+                value,
+            )?;
         }
     }
+    flush_rtdb_updates(base, &updates, &mut sent).await?;
     save_sent(&sent);
     Ok(())
 }

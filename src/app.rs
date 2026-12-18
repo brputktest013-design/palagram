@@ -441,7 +441,7 @@ fn show_toast(ctx: Ctx, message: impl Into<String>) {
 
 fn profile_error_text(value: &Value) -> String {
     match value.get("err").and_then(Value::as_str).unwrap_or("") {
-        "nick" => "Ник: 3–32 символа, латиница, цифры и _.".into(),
+        "nick" => "Ник: 5–32 символов, латиница, цифры и _.".into(),
         "nick_busy" => "Этот ник уже занят.".into(),
         "name" => "Имя: от 1 до 40 символов.".into(),
         "auth" => "Сессия истекла. Выйдите и войдите заново.".into(),
@@ -804,7 +804,7 @@ fn gift_give_error_text(value: &Value) -> String {
         "auth" => "Сессия истекла. Выйдите и войдите заново по коду из бота.".into(),
         "blocked" => "Аккаунт заблокирован администратором.".into(),
         "deleted" => "Аккаунт удалён. Дарение недоступно.".into(),
-        "to" => "Укажите корректный ник получателя (3–32 символа: латиница, цифры, _).".into(),
+        "to" => "Укажите корректный ник получателя (5–32 символов: латиница, цифры, _).".into(),
         "self" => "Нельзя подарить подарок самому себе.".into(),
         "user" => "Получатель не найден или недоступен.".into(),
         "not_owned" => "Этого подарка нет в вашей коллекции.".into(),
@@ -5282,14 +5282,14 @@ fn EditProfileModal() -> impl IntoView {
         let nick_len_ok = if same_nick {
             (1..=32).contains(&nick_len)
         } else {
-            (3..=32).contains(&nick_len)
+            (5..=32).contains(&nick_len)
         };
         let nick_ok = nick_len_ok
             && nick_value
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || c == '_');
         if !nick_ok {
-            error.set("Ник: 3–32 символа, латиница, цифры и _.".into());
+            error.set("Ник: 5–32 символов, латиница, цифры и _.".into());
             return;
         }
         let bio_value = bio.get().trim().to_string();
@@ -5348,7 +5348,7 @@ fn EditProfileModal() -> impl IntoView {
                 prop:value=move || name.get()
                 on:input=move |ev| name.set(event_target_value(&ev))
             />
-            <label class="lb">"Ник (3–32 символа)"</label>
+            <label class="lb">"Ник (5–32 символов)"</label>
             <input
                 class="fld"
                 style="width:100%"

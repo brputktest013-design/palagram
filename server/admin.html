@@ -252,7 +252,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
     const map = {
       pass: 'Неверный пароль',
       auth: 'Нужен вход',
-      nick: 'Ник: 3–32 символа, латиница, цифры и _',
+      nick: 'Ник: латиница, цифры и _ (до 32 символов)',
       nick_busy: 'Этот ник уже занят',
       name: 'Имя: от 1 до 40 символов',
       text: 'Текст: от 1 до 2000 символов',
@@ -730,8 +730,8 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
 
   function validateGiftNick(raw) {
     const nick = String(raw || '').trim().replace(/^@/, '').toLowerCase();
-    if (!/^[a-z0-9_]{3,32}$/.test(nick)) {
-      toast('Ник: 3–32 символа, латиница, цифры и _');
+    if (!/^[a-z0-9_]{1,32}$/.test(nick)) {
+      toast('Ник: латиница, цифры и _ (до 32 символов)');
       return '';
     }
     if (!giftState.users.includes(nick) && !confirm('Пользователь @' + nick + ' ещё не появлялся в Palagram. Выдать всё равно?')) return '';
@@ -907,10 +907,21 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
     return { owners, upgraded, list };
   }
 
+  function tgVariantWeight(v) {
+    const s = String(v || '').toLowerCase();
+    return (s.includes('mono') || s.includes('chrome')) ? 1 : 4;
+  }
+
   function tgRandomUpgrade(g) {
     const variants = g.u || [];
     if (!variants.length) return null;
-    return variants[Math.floor(Math.random() * variants.length)];
+    const total = variants.reduce((n, v) => n + tgVariantWeight(v), 0);
+    let roll = Math.random() * total;
+    for (const v of variants) {
+      roll -= tgVariantWeight(v);
+      if (roll < 0) return v;
+    }
+    return variants[variants.length - 1];
   }
 
   async function tgRestoreTirage(gid) {
@@ -1059,7 +1070,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
       </div>
       <label class="lb">Выдача и улучшение — только админ</label>
       <div class="row">
-        <input class="fld" id="gmNick" list="giftUsers" placeholder="Ник в Palagram (3–32)" style="flex:1;min-width:130px;padding:10px">
+        <input class="fld" id="gmNick" list="giftUsers" placeholder="Ник в Palagram (до 32)" style="flex:1;min-width:130px;padding:10px">
         <button class="btn sm" id="gmGrant">Выдать базовый</button>
         <button class="btn sm" id="gmUpgrade">Улучшить</button>
         <button class="btn dg sm" id="gmRevoke">Изъять</button>
@@ -1449,7 +1460,7 @@ const TG_BY_ID = Object.fromEntries(TG_GIFTS.map(g => [g.id, g]));
               <div class="sub" id="zipStatus" style="margin-top:6px">ZIP с .tgs, .webp, .png или .jpg. Каждый файл станет отдельным подарком, картинки сохранятся на сервере.</div>
               <div class="sub" style="margin:16px 0 8px">Выдать или изъять подарок</div>
               <div class="row">
-                <input class="fld" id="giftUser" list="giftUsers" placeholder="Ник в Palagram (3–32)" style="flex:1;padding:10px">
+                <input class="fld" id="giftUser" list="giftUsers" placeholder="Ник в Palagram (до 32)" style="flex:1;padding:10px">
                 <datalist id="giftUsers"></datalist>
                 <select class="fld" id="giftPick" style="flex:1;padding:10px"></select>
               </div>

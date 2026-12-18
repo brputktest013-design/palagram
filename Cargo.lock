@@ -937,6 +937,7 @@ version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
  "flate2",
+ "futures-util",
  "gloo-net",
  "gloo-timers",
  "js-sys",

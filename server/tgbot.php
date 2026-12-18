@@ -260,12 +260,10 @@ function accounts(): array {
 }
 function save_accounts(array $a): void { wr('accounts', $a); }
 
-/** Зеркало кошелька в Firebase для приложения. Ключ — Palagram ID. */
-function fb_sync_account(array $acc): void {
-  global $DATABASE;
-  if ($DATABASE === '') return;
+/** Данные зеркала кошелька для RTDB. Пустой массив, если у аккаунта нет ника. */
+function fb_account_payload(array $acc): array {
   $nick = (string)($acc['nick'] ?? '');
-  if ($nick === '') return;
+  if ($nick === '') return [];
   $pid = account_id($acc);
   $vf = [];
   if (!empty($acc['vf']) && is_array($acc['vf'])) {
@@ -273,7 +271,7 @@ function fb_sync_account(array $acc): void {
       if (is_string($id) && $id !== '') $vf[] = $id;
     }
   }
-  $payload = json_encode([
+  return [
     'pid' => $pid,
     'nick' => $nick,
     'num' => (string)($acc['num'] ?? ''),
@@ -286,8 +284,17 @@ function fb_sync_account(array $acc): void {
     'verified' => !empty($acc['verified']),
     'vf' => array_values($vf),
     'updated' => now(),
-  ], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
-  $url = $DATABASE . '/palagram/accounts/' . rawurlencode($pid) . '.json';
+  ];
+}
+
+/** Зеркало кошелька в Firebase для приложения. Ключ — Palagram ID. */
+function fb_sync_account(array $acc): void {
+  global $DATABASE;
+  if ($DATABASE === '') return;
+  $payloadArr = fb_account_payload($acc);
+  if (!$payloadArr) return;
+  $payload = json_encode($payloadArr, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  $url = $DATABASE . '/palagram/accounts/' . rawurlencode((string)$payloadArr['pid']) . '.json';
   if (function_exists('curl_init')) {
     $h = curl_init($url);
     curl_setopt_array($h, [
@@ -360,7 +367,7 @@ function fb_request(string $method, string $path, $value = null): array {
     if ($errno || $code < 200 || $code >= 300) return [false, null];
     if ($raw === false || trim((string)$raw) === '') return [true, null];
     $json = json_decode((string)$raw, true);
-    return [true, is_array($json) ? $json : null];
+    return [true, json_last_error() === JSON_ERROR_NONE ? $json : null];
   }
   if (!ini_get('allow_url_fopen')) return [false, null];
   $opts = [
@@ -381,7 +388,106 @@ function fb_request(string $method, string $path, $value = null): array {
   if ($raw === false || $code < 200 || $code >= 300) return [false, null];
   if (trim($raw) === '') return [true, null];
   $json = json_decode($raw, true);
-  return [true, is_array($json) ? $json : null];
+  return [true, json_last_error() === JSON_ERROR_NONE ? $json : null];
+}
+
+/**
+ * Несколько GET-запросов к RTDB одновременно (curl_multi).
+ * Возвращает [путь => [успех, данные]].
+ */
+function fb_get_many(array $paths): array {
+  global $DATABASE;
+  $result = [];
+  if ($DATABASE === '') {
+    foreach ($paths as $p) $result[$p] = [false, null];
+    return $result;
+  }
+  $paths = array_values(array_unique(array_map('strval', $paths)));
+  if (!function_exists('curl_multi_init')) {
+    foreach ($paths as $p) $result[$p] = fb_request('GET', $p);
+    return $result;
+  }
+  $mh = curl_multi_init();
+  $handles = [];
+  foreach ($paths as $p) {
+    $clean = trim($p, '/');
+    $segments = array_map('rawurlencode', explode('/', $clean));
+    $url = rtrim($DATABASE, '/') . '/palagram/' . implode('/', $segments) . '.json';
+    $h = curl_init($url);
+    curl_setopt_array($h, [
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => 8,
+      CURLOPT_CONNECTTIMEOUT => 3,
+    ]);
+    curl_multi_add_handle($mh, $h);
+    $handles[$p] = $h;
+  }
+  do {
+    $status = curl_multi_exec($mh, $running);
+    if ($running) curl_multi_select($mh, 1.0);
+  } while ($running && $status === CURLM_OK);
+  foreach ($handles as $p => $h) {
+    $raw = curl_multi_getcontent($h);
+    $errno = curl_errno($h);
+    $code = (int)curl_getinfo($h, CURLINFO_HTTP_CODE);
+    curl_multi_remove_handle($mh, $h);
+    curl_close($h);
+    if ($errno || $code < 200 || $code >= 300) {
+      $result[$p] = [false, null];
+      continue;
+    }
+    if ($raw === false || trim((string)$raw) === '') {
+      $result[$p] = [true, null];
+      continue;
+    }
+    $json = json_decode((string)$raw, true);
+    $result[$p] = [true, json_last_error() === JSON_ERROR_NONE ? $json : null];
+  }
+  curl_multi_close($mh);
+  return $result;
+}
+
+/**
+ * Атомарный multi-path PATCH к /palagram.json одним запросом.
+ * Ключи — пути относительно palagram (без .json), например gift_claims/nick/key.
+ */
+function fb_update(array $updates): bool {
+  global $DATABASE;
+  if (!$updates) return true;
+  if ($DATABASE === '') return false;
+  $payload = json_encode($updates, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+  if ($payload === false) return false;
+  $url = rtrim($DATABASE, '/') . '/palagram.json';
+  if (function_exists('curl_init')) {
+    $h = curl_init($url);
+    curl_setopt_array($h, [
+      CURLOPT_CUSTOMREQUEST => 'PATCH',
+      CURLOPT_POSTFIELDS => $payload,
+      CURLOPT_HTTPHEADER => ['Content-Type: application/json'],
+      CURLOPT_RETURNTRANSFER => true,
+      CURLOPT_TIMEOUT => 8,
+      CURLOPT_CONNECTTIMEOUT => 3,
+    ]);
+    @curl_exec($h);
+    $errno = curl_errno($h);
+    $code = (int)curl_getinfo($h, CURLINFO_HTTP_CODE);
+    curl_close($h);
+    return !$errno && $code >= 200 && $code < 300;
+  }
+  if (!ini_get('allow_url_fopen')) return false;
+  $raw = @file_get_contents($url, false, stream_context_create(['http' => [
+    'method' => 'PATCH',
+    'header' => "Content-Type: application/json\r\n",
+    'content' => $payload,
+    'timeout' => 8,
+    'ignore_errors' => true,
+  ]]));
+  $headers = function_exists('http_get_last_response_headers')
+    ? (http_get_last_response_headers() ?: [])
+    : ($http_response_header ?? []);
+  $code = 0;
+  if (isset($headers[0]) && preg_match('/\s(\d{3})\s/', $headers[0] . ' ', $match)) $code = (int)$match[1];
+  return $raw !== false && $code >= 200 && $code < 300;
 }
 
 /** Максимальный уже выданный номер подарка по всем коллекциям. -1 — ошибка чтения. */
@@ -404,6 +510,20 @@ function max_collectible_number(string $gid): int {
 }
 
 /**
+ * Следующий номер по уже прочитанному счётчику gift_numbers/<gid>.
+ * Если счётчик есть и больше нуля — доверяем ему (без скана всех заявок);
+ * полный скан gift_claims нужен только для старых подарков без счётчика.
+ */
+function next_collectible_from_counter(string $gid, $cur): int {
+  if ($cur !== null && $cur !== '' && !is_numeric($cur)) return 0;
+  $stored = ($cur === null || $cur === '') ? 0 : max(0, (int)$cur);
+  if ($stored > 0) return $stored + 1;
+  $max = max_collectible_number($gid);
+  if ($max < 0) return 0;
+  return $max + 1;
+}
+
+/**
  * Следующий глобальный номер коллекционного подарка (№1, №2, №3, ...).
  * Нумерация общая для всех игроков и не сбрасывается: номер выдаётся
  * один раз при улучшении и навсегда остаётся за этой копией.
@@ -413,12 +533,8 @@ function next_collectible_number(string $gid): int {
   $path = 'gift_numbers/' . $gid;
   [$ok, $cur] = fb_request('GET', $path);
   if (!$ok) return 0;
-  if ($cur !== null && $cur !== '' && !is_numeric($cur)) return 0;
-  $stored = ($cur === null || $cur === '') ? 0 : max(0, (int)$cur);
-  // Учитываем номера, выданные старой версией/админкой, чтобы не повторить их.
-  $max = max_collectible_number($gid);
-  if ($max < 0) return 0;
-  $next = max($stored, $max) + 1;
+  $next = next_collectible_from_counter($gid, $cur);
+  if ($next <= 0) return 0;
   [$putOk, ] = fb_request('PUT', $path, $next);
   return $putOk ? $next : 0;
 }
@@ -681,8 +797,16 @@ function new_num(string $countryId = ''): ?string {
   }
   return null;
 }
-function valid_nick(string $nick): bool {
-  return (bool)preg_match('/^[A-Za-z0-9_]{3,32}$/', $nick);
+function valid_nick(string $nick, string $current = ''): bool {
+  // Существующий короткий ник (например root) можно сохранять без смены.
+  if ($current !== '' && strcasecmp($nick, $current) === 0) {
+    return (bool)preg_match('/^[A-Za-z0-9_]{1,32}$/', $nick);
+  }
+  return (bool)preg_match('/^[A-Za-z0-9_]{5,32}$/', $nick);
+}
+/** Админ может выдавать любые корректные ники (включая короче 5 символов). */
+function valid_admin_nick(string $nick): bool {
+  return (bool)preg_match('/^[A-Za-z0-9_]{1,32}$/', $nick);
 }
 function new_nick(string $num): string {
   $base = 'p' . substr($num, -4);
@@ -758,7 +882,7 @@ function create_account_ex(string $chat, string $name, string $username, string 
   if ($nick === '') {
     $nick = new_nick($num);
   } else {
-    if (!valid_nick($nick)) { unlock($h); return ['err' => 'nick']; }
+    if (!valid_admin_nick($nick)) { unlock($h); return ['err' => 'nick']; }
     if (acc_by_nick($nick)) { unlock($h); return ['err' => 'nick_busy']; }
   }
   $countryId = $countryId !== '' ? $countryId : country_id_by_num($num);
@@ -1108,7 +1232,7 @@ function bot_buy_nick(string $chat, string $value): void {
   if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
   if (!empty($acc['deleted'])) { bot_send($chat, '🗑 Аккаунт удалён.'); return; }
   $value = ltrim(trim($value), '@');
-  if (!valid_nick($value)) { bot_send($chat, 'Ник: 3–32 символа, латиница, цифры и «_».'); return; }
+  if (!valid_nick($value)) { bot_send($chat, 'Ник: от 5 до 32 символов, латиница, цифры и «_».'); return; }
   $l = lots();
   $key = strtolower($value);
   $lot = $l['nicks'][$key] ?? null;
@@ -1233,7 +1357,7 @@ function handle_message(array $m): void {
       $nick = ltrim($txt, '@');
       $acc = acc_by_chat($chat);
       if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
-      if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–32 символа, только латиница, цифры и «_».'); return; }
+      if (!valid_nick($nick, (string)($acc['nick'] ?? ''))) { bot_send($chat, 'Ник: от 5 до 32 символов, только латиница, цифры и «_».'); return; }
       $other = acc_by_nick($nick);
       if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
       if (nick_lot_guard($chat, $nick)) return;
@@ -1309,7 +1433,7 @@ function handle_message(array $m): void {
     $nick = ltrim(trim($mNick[1]), '@');
     $acc = acc_by_chat($chat);
     if (!$acc) { bot_send($chat, 'Сначала отправьте /start.'); return; }
-    if (!valid_nick($nick)) { bot_send($chat, 'Ник: 3–32 символа, только латиница, цифры и «_».'); return; }
+    if (!valid_nick($nick, (string)($acc['nick'] ?? ''))) { bot_send($chat, 'Ник: от 5 до 32 символов, только латиница, цифры и «_».'); return; }
     $other = acc_by_nick($nick);
     if ($other && (string)$other['num'] !== (string)$acc['num']) { bot_send($chat, 'Этот ник уже занят.'); return; }
     if (nick_lot_guard($chat, $nick)) return;
@@ -1333,7 +1457,7 @@ function handle_message(array $m): void {
     bot_buy_number($chat, $mBuyNum[1]);
     return;
   }
-  if (preg_match('/^\/buy_nick(?:@\w+)?\s+@?([A-Za-z0-9_]{3,32})/u', $txt, $mBuyNick)) {
+  if (preg_match('/^\/buy_nick(?:@\w+)?\s+@?([A-Za-z0-9_]{5,32})/u', $txt, $mBuyNick)) {
     bot_buy_nick($chat, $mBuyNick[1]);
     return;
   }
@@ -1941,7 +2065,7 @@ if ($a === 'profile') {
   $updated = $all[$num] ?? $acc;
   if (isset($in['nick'])) {
     $nick = ltrim(trim((string)$in['nick']), '@');
-    if (!valid_nick($nick)) { unlock($h); fail('nick'); }
+    if (!valid_nick($nick, $oldNick)) { unlock($h); fail('nick'); }
     foreach ($all as $key => $other) {
       if ((string)$key !== $num && strcasecmp((string)($other['nick'] ?? ''), $nick) === 0) {
         unlock($h);
@@ -2003,6 +2127,25 @@ function tg_pretty_variant(string $variant): string {
   return ucwords($text);
 }
 
+/** Монохромные/хромированные модели выпадают реже обычных (вес 1 против 4). */
+function gift_variant_weight(string $variant): int {
+  $v = strtolower($variant);
+  return (strpos($v, 'mono') !== false || strpos($v, 'chrome') !== false) ? 1 : 4;
+}
+
+/** Взвешенный случайный выбор улучшенной модели. */
+function gift_pick_variant(array $variants): string {
+  $total = 0;
+  foreach ($variants as $variant) $total += gift_variant_weight((string)$variant);
+  if ($total <= 0) return '';
+  $roll = random_int(1, $total);
+  foreach ($variants as $variant) {
+    $roll -= gift_variant_weight((string)$variant);
+    if ($roll <= 0) return (string)$variant;
+  }
+  return (string)reset($variants);
+}
+
 /** Допустимый ключ экземпляра подарка в gift_claims/<ник>/<ключ>. */
 function gift_claim_key_param(array $in, string $gid): string {
   $key = trim((string)($in['key'] ?? $in['claim'] ?? $gid));
@@ -2041,7 +2184,11 @@ if ($a === 'gift_buy') {
   $nick = strtolower(trim((string)($current['nick'] ?? '')));
   if ($nick === '') { unlock($h); fail('auth'); }
 
-  [$giftOk, $gift] = fb_request('GET', 'gifts/' . $gid);
+  $giftPath = 'gifts/' . $gid;
+  $claimsPath = 'gift_claims/' . $nick;
+  // Подарок и коллекция читаются параллельно — один RTT вместо двух.
+  $reads = fb_get_many([$giftPath, $claimsPath]);
+  [$giftOk, $gift] = $reads[$giftPath];
   if (!$giftOk) { unlock($h); fail('buy'); }
   if (!is_array($gift)) { unlock($h); fail('gift'); }
   if (empty($gift['live'])) { unlock($h); fail('not_live'); }
@@ -2057,7 +2204,7 @@ if ($a === 'gift_buy') {
     fail('no_money', ['balance' => $balance, 'price' => $price]);
   }
 
-  [$claimsOk, $ownedClaims] = fb_request('GET', 'gift_claims/' . $nick);
+  [$claimsOk, $ownedClaims] = $reads[$claimsPath];
   if (!$claimsOk) { unlock($h); fail('buy'); }
   if (!is_array($ownedClaims)) $ownedClaims = [];
   // Один и тот же подарок можно покупать несколько раз: каждая копия
@@ -2088,38 +2235,23 @@ if ($a === 'gift_buy') {
 
   $updated = $current;
   $updated['bal'] = $balance - $price;
-  $all[$num] = $updated;
-  save_accounts($all);
 
-  $restoreBalance = static function () use ($num, $balance): void {
-    $fresh = accounts();
-    if (isset($fresh[$num])) {
-      $fresh[$num]['bal'] = $balance;
-      save_accounts($fresh);
-    }
-  };
-
-  [$putOk, ] = fb_request('PUT', $claimPath, $claim);
-  if (!$putOk) {
-    $restoreBalance();
-    unlock($h);
-    fail('buy');
-  }
+  // Claim, остаток тиража и зеркало кошелька — одним атомарным PATCH.
+  $updates = [$claimPath => $claim];
   if ($limited) {
     $newLeft = max(0, $left - 1);
-    [$patchOk, ] = fb_request('PATCH', 'gifts/' . $gid, ['left' => $newLeft]);
-    if (!$patchOk) {
-      fb_request('DELETE', $claimPath);
-      $restoreBalance();
-      unlock($h);
-      fail('buy');
-    }
+    $updates['gifts/' . $gid . '/left'] = $newLeft;
     $gift['left'] = $newLeft;
   }
+  $mirror = fb_account_payload($updated);
+  if ($mirror) $updates['accounts/' . (string)$mirror['pid']] = $mirror;
+  if (!fb_update($updates)) { unlock($h); fail('buy'); }
+
+  $all[$num] = $updated;
+  save_accounts($all);
   $gift['id'] = $gid;
   unlock($h);
 
-  fb_sync_account($updated);
   ev('gift', $num, 'куплен подарок «' . (string)$claim['n'] . '»' . ($price > 0 ? ' за ' . fmt_grams($price) : ' бесплатно'));
   out([
     'ok' => true,
@@ -2146,6 +2278,7 @@ if ($a === 'gift_upgrade') {
   $num = (string)($acc['num'] ?? '');
   if ($num === '') fail('auth');
 
+  $claimKey = gift_claim_key_param($in, $gid);
   $h = lock();
   $all = accounts();
   if (!isset($all[$num])) { unlock($h); fail('auth'); }
@@ -2155,7 +2288,12 @@ if ($a === 'gift_upgrade') {
   $nick = strtolower(trim((string)($current['nick'] ?? '')));
   if ($nick === '') { unlock($h); fail('auth'); }
 
-  [$giftOk, $gift] = fb_request('GET', 'gifts/' . $gid);
+  $giftPath = 'gifts/' . $gid;
+  $claimPath = 'gift_claims/' . $nick . '/' . $claimKey;
+  $counterPath = 'gift_numbers/' . $gid;
+  // Подарок, копия и глобальный счётчик читаются параллельно.
+  $reads = fb_get_many([$giftPath, $claimPath, $counterPath]);
+  [$giftOk, $gift] = $reads[$giftPath];
   if (!$giftOk) { unlock($h); fail('buy'); }
   if (!is_array($gift)) { unlock($h); fail('gift'); }
   $tg = (string)($gift['tg'] ?? '');
@@ -2167,9 +2305,7 @@ if ($a === 'gift_upgrade') {
   if (!$variants) $variants = tg_variant_list($tg);
   if (!$variants) { unlock($h); fail('no_upgrades'); }
 
-  $claimKey = gift_claim_key_param($in, $gid);
-  $claimPath = 'gift_claims/' . $nick . '/' . $claimKey;
-  [$claimOk, $existing] = fb_request('GET', $claimPath);
+  [$claimOk, $existing] = $reads[$claimPath];
   if (!$claimOk) { unlock($h); fail('buy'); }
   if (!is_array($existing)) { unlock($h); fail('not_owned'); }
   $existingId = (string)($existing['id'] ?? '');
@@ -2181,7 +2317,8 @@ if ($a === 'gift_upgrade') {
   }
 
   $level = 1;
-  $variant = (string)$variants[random_int(0, count($variants) - 1)];
+  $variant = gift_pick_variant($variants);
+  if ($variant === '') { unlock($h); fail('no_upgrades'); }
   $price = isset($gift['up_p']) && is_numeric($gift['up_p'])
     ? max(0, (int)$gift['up_p'])
     : max(0, (int)($gift['p'] ?? 0));
@@ -2194,7 +2331,9 @@ if ($a === 'gift_upgrade') {
   $prefix = trim((string)($gift['up'] ?? ''));
   if ($prefix === '') $prefix = 'models/' . $tg . '/';
   if (!str_ends_with($prefix, '/')) $prefix .= '/';
-  $serial = next_collectible_number($gid);
+  [$counterOk, $counter] = $reads[$counterPath];
+  if (!$counterOk) { unlock($h); fail('buy'); }
+  $serial = next_collectible_from_counter($gid, $counter);
   if ($serial <= 0) {
     unlock($h);
     fail('buy');
@@ -2219,26 +2358,20 @@ if ($a === 'gift_upgrade') {
 
   $updated = $current;
   $updated['bal'] = $balance - $price;
+
+  // Claim, глобальный номер и зеркало кошелька — одним атомарным PATCH.
+  $updates = [
+    $claimPath => $updatedClaim,
+    $counterPath => $serial,
+  ];
+  $mirror = fb_account_payload($updated);
+  if ($mirror) $updates['accounts/' . (string)$mirror['pid']] = $mirror;
+  if (!fb_update($updates)) { unlock($h); fail('buy'); }
+
   $all[$num] = $updated;
   save_accounts($all);
-
-  $restoreBalance = static function () use ($num, $balance): void {
-    $fresh = accounts();
-    if (isset($fresh[$num])) {
-      $fresh[$num]['bal'] = $balance;
-      save_accounts($fresh);
-    }
-  };
-
-  [$putOk, ] = fb_request('PUT', $claimPath, $updatedClaim);
-  if (!$putOk) {
-    $restoreBalance();
-    unlock($h);
-    fail('buy');
-  }
   unlock($h);
 
-  fb_sync_account($updated);
   ev('gift', $num, 'улучшил подарок «' . (string)$updatedClaim['n'] . '»'
     . ($price > 0 ? ' за ' . fmt_grams($price) : ' бесплатно'));
   out([
@@ -2774,7 +2907,7 @@ if ($a === 'admin_issue_nick') {
   if (!$acc) fail('not_found');
   if (!empty($acc['deleted'])) fail('deleted');
   $nick = ltrim(trim((string)($in['nick'] ?? ($in['value'] ?? ''))), '@');
-  if (!valid_nick($nick)) fail('nick');
+  if (!valid_admin_nick($nick)) fail('nick');
   $old = (string)$acc['num'];
   $h = lock();
   $all = accounts();
@@ -3049,7 +3182,7 @@ if ($a === 'admin_update') {
   $oldNick = (string)($acc['nick'] ?? '');
   if (isset($in['nick'])) {
     $nick = ltrim(trim((string)$in['nick']), '@');
-    if (!valid_nick($nick)) { unlock($h); fail('nick'); }
+    if (!valid_admin_nick($nick)) { unlock($h); fail('nick'); }
     foreach ($all as $k => $o) {
       if ((string)$k !== $num && strtolower((string)($o['nick'] ?? '')) === strtolower($nick)) {
         unlock($h);
