@@ -373,6 +373,12 @@ fn v2_raw(seed: &str) -> Option<usize> {
     seed.trim().strip_prefix("v2:")?.trim().parse().ok()
 }
 
+/// `p:<idx>` — явный выбор цвета админ-панелью (индекс в `PALETTE`).
+fn explicit_palette_index(seed: &str) -> Option<usize> {
+    let raw = seed.trim().strip_prefix("p:")?.trim().parse::<usize>().ok()?;
+    Some(raw % PALETTE.len())
+}
+
 /// Индекс цвета в `PALETTE` для конкретного подарка и seed.
 /// Для `v2:<n>` используется `n % len`, для старых seed — стабильный хэш.
 fn catalog_color_index(id: &str, seed: &str) -> Option<usize> {
@@ -381,6 +387,9 @@ fn catalog_color_index(id: &str, seed: &str) -> Option<usize> {
         return None;
     }
     let seed = seed.trim();
+    if let Some(idx) = explicit_palette_index(seed) {
+        return Some(idx);
+    }
     let pos = match v2_raw(seed) {
         Some(n) => n % colors.len(),
         None if seed.is_empty() => 0,
@@ -425,6 +434,11 @@ pub fn background_for_seed(id: &str, seed: &str) -> Option<String> {
 /// Есть ли у подарка готовый фон (палитра Telegram или legacy SVG).
 pub fn has_backdrop_for_seed(id: &str, _seed: &str) -> bool {
     !backdrop_colors_for(id).is_empty() || !legacy_list(id).is_empty()
+}
+
+/// Использует ли подарок набор цветов Telegram (а не 189 legacy SVG).
+pub fn uses_palette(id: &str) -> bool {
+    !backdrop_colors_for(id).is_empty()
 }
 
 fn mix_hex(hex: &str, target: (u8, u8, u8), pct: u32) -> String {
@@ -646,6 +660,14 @@ mod tests {
             legacy_colors.insert(color);
         }
         assert_eq!(legacy_colors.len(), 2, "algorithm_cup использует оба цвета Telegram");
+        // Явный выбор цвета из админки (`p:<индекс палитры>`) не зависит от набора.
+        assert_eq!(
+            background_name_for_seed("plush_pepe", "p:79"),
+            Some(PALETTE[79].0)
+        );
+        let explicit = backdrop_css_for_seed("plush_pepe", "p:79").expect("explicit css");
+        assert!(explicit.contains(PALETTE[79].1));
+        assert!(explicit.contains("gifts/patterns/plush_pepe.svg"));
         // input_key (80 цветов, без паттерна) и intelligence_cup (1 цвет).
         let mut input_names = std::collections::HashSet::new();
         for n in 0..80 {

@@ -1077,12 +1077,22 @@ fn gift_theme_style(id: &str, level: i64) -> String {
 
 fn claim_backdrop_seed(claim: &GiftClaim) -> String {
     let stored = claim.bg.trim();
-    if !stored.is_empty() {
+    let unique = crate::gift_bg::claim_seed(&claim.id, &claim.tg, claim.ts, claim.num);
+    if stored.starts_with("v2:") || stored.starts_with("p:") {
         return stored.to_string();
     }
-    // Старые коллекционные подарки без поля bg получают фон по независимому
-    // от модели seed (уникальность подарка), а не по выпавшей модели.
-    crate::gift_bg::claim_seed(&claim.id, &claim.tg, claim.ts, claim.num)
+    if stored.is_empty() {
+        // Старые коллекционные подарки без поля bg получают фон по независимому
+        // от модели seed (уникальность подарка), а не по выпавшей модели.
+        return unique;
+    }
+    if crate::gift_bg::uses_palette(&claim.id) {
+        // Старые seed (например, «bg3») могли повторяться у разных копий —
+        // смешиваем их с уникальным ключом копии, чтобы фоны различались.
+        let key = claim.key.trim();
+        return format!("{stored}:{key}:{unique}");
+    }
+    stored.to_string()
 }
 
 /// Каталожный Telegram-подарок (tg_<short>), а не кастомный подарок из админки.

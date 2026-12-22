@@ -1000,7 +1000,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
       let idx = -1;
       if (rawIdx !== '' && rawIdx != null) idx = Math.trunc(Number(rawIdx));
       if (!Number.isFinite(idx) || idx < 0 || idx >= len) idx = Math.floor(Math.random() * len);
-      return 'v2:' + idx;
+      return 'p:' + idx;
     }
     if (rawIdx !== '' && rawIdx != null) {
       const idx = Math.trunc(Number(rawIdx));
