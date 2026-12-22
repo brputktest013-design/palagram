@@ -6,6 +6,8 @@ use crate::model::rank_color;
 pub fn icon(name: &str, size: u32, filled: bool) -> AnyView {
     let d = match name {
         "back" => "M15 5l-7 7 7 7",
+        "prev" => "M19 12H5M11 6l-6 6 6 6",
+        "next" => "M5 12h14M13 6l6 6-6 6",
         "send" => "M22 2L11 13M22 2l-7 20-4-9-9-4z",
         "clip" => "M21 11l-9 9a5 5 0 01-7-7l9-9a3.5 3.5 0 015 5l-9 9a2 2 0 01-3-3l8-8",
         "mic" => "M12 3a3 3 0 00-3 3v6a3 3 0 006 0V6a3 3 0 00-3-3zM5 11a7 7 0 0014 0M12 18v3",

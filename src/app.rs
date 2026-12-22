@@ -1425,7 +1425,7 @@ fn gift_claim_art(claim: &GiftClaim, class: &str) -> AnyView {
         variant_img
     };
     let seed = claim_backdrop_seed(claim);
-    gift_static_art(&claim.id, &img, &claim.e, class, claim.un, &seed)
+    gift_static_art(&claim.id, &img, &claim.e, class, claim.un.max(1), &seed)
 }
 
 fn gift_static_img_src(id: &str, img: &str) -> String {
@@ -1466,9 +1466,14 @@ fn gift_card_backdrop(id: &str, level: i64, seed: &str) -> Option<(String, Strin
 fn gift_claim_grid_card(
     claim: &GiftClaim,
     can_upgrade: bool,
+    show_backdrop: bool,
     onclick: impl Fn(web_sys::MouseEvent) + 'static,
 ) -> AnyView {
-    let level = claim.un.max(0);
+    let level = if show_backdrop {
+        claim.un.max(1)
+    } else {
+        claim.un.max(0)
+    };
     let seed = claim_backdrop_seed(claim);
     let (card_class, style) = match gift_card_backdrop(&claim.id, level, &seed) {
         Some((cls, style)) => (format!("gft-pcard {cls}"), style),
@@ -3364,6 +3369,7 @@ fn ProfileBody(me: String) -> impl IntoView {
                                             gift_claim_grid_card(
                                                 &gift,
                                                 can_upgrade,
+                                                true,
                                                 move |_| {
                                                     ctx.gift_focus
                                                         .set(Some((gid.clone(), Some(key.clone()))));
@@ -3979,7 +3985,7 @@ fn gift_market_view(
                                     && claim.un == 0;
                                 let gid = claim.id.clone();
                                 let key = claim.key_or_id();
-                                gift_claim_grid_card(&claim, can_upgrade, move |_| {
+                                gift_claim_grid_card(&claim, can_upgrade, false, move |_| {
                                     selected.set(Some(gid.clone()));
                                     selected_claim.set(Some(key.clone()));
                                     confirm.set(false);
@@ -4155,6 +4161,8 @@ fn gift_detail_view(
     confirm_upgrade: RwSignal<bool>,
     busy_upgrade: RwSignal<bool>,
     upgrade_error: RwSignal<String>,
+    prev_gid: Option<String>,
+    next_gid: Option<String>,
 ) -> AnyView {
     let selected_key = selected_claim.get();
     let owned_claim = owned_claims
@@ -4322,6 +4330,30 @@ fn gift_detail_view(
         upgrade_error.set(String::new());
     };
     let close_click = move |_| ctx.modal.set(None);
+
+    let nav_prev = prev_gid.clone();
+    let prev_click = move |_| {
+        if let Some(gid) = nav_prev.clone() {
+            selected.set(Some(gid));
+            selected_claim.set(None);
+            confirm.set(false);
+            buy_error.set(String::new());
+            confirm_upgrade.set(false);
+            upgrade_error.set(String::new());
+        }
+    };
+    let nav_next = next_gid.clone();
+    let next_click = move |_| {
+        if let Some(gid) = nav_next.clone() {
+            selected.set(Some(gid));
+            selected_claim.set(None);
+            confirm.set(false);
+            buy_error.set(String::new());
+            confirm_upgrade.set(false);
+            upgrade_error.set(String::new());
+        }
+    };
+    let has_nav = prev_gid.is_some() || next_gid.is_some();
 
     let copies_dots = if owned_claims.len() > 1 {
         view! {
@@ -4744,6 +4776,35 @@ fn gift_detail_view(
                     >
                         {icon("back", 18, false)}
                     </button>
+                    {if has_nav {
+                        view! {
+                            <div class="gft-dnav">
+                                <button
+                                    class="gft-dicon"
+                                    type="button"
+                                    aria-label="Предыдущий подарок"
+                                    title="Предыдущий подарок"
+                                    disabled=prev_gid.is_none()
+                                    on:click=prev_click
+                                >
+                                    {icon("prev", 18, false)}
+                                </button>
+                                <button
+                                    class="gft-dicon"
+                                    type="button"
+                                    aria-label="Следующий подарок"
+                                    title="Следующий подарок"
+                                    disabled=next_gid.is_none()
+                                    on:click=next_click
+                                >
+                                    {icon("next", 18, false)}
+                                </button>
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        ().into_any()
+                    }}
                     <button
                         class="gft-dicon"
                         type="button"
@@ -5108,6 +5169,46 @@ fn GiftsModal() -> impl IntoView {
                             .filter(|claim| claim.id == gift.id)
                             .count();
                         let variants = gift_variants(&gift);
+                        let mut order: Vec<Gift> = state
+                            .gifts
+                            .values()
+                            .filter(|item| item.live)
+                            .cloned()
+                            .collect();
+                        order.sort_by(|a, b| {
+                            b.ts.partial_cmp(&a.ts)
+                                .unwrap_or(std::cmp::Ordering::Equal)
+                                .then_with(|| a.id.cmp(&b.id))
+                        });
+                        let q = query.get().trim().to_lowercase();
+                        if !q.is_empty()
+                            && order
+                                .iter()
+                                .any(|item| item.id == gift.id)
+                        {
+                            let filtered: Vec<Gift> = order
+                                .iter()
+                                .filter(|item| {
+                                    item.n.to_lowercase().contains(&q)
+                                        || item.id.to_lowercase().contains(&q)
+                                })
+                                .cloned()
+                                .collect();
+                            if filtered.iter().any(|item| item.id == gift.id) {
+                                order = filtered;
+                            }
+                        }
+                        let (prev_gid, next_gid) = if order.len() > 1 {
+                            match order.iter().position(|item| item.id == gift.id) {
+                                Some(index) => (
+                                    Some(order[(index + order.len() - 1) % order.len()].id.clone()),
+                                    Some(order[(index + 1) % order.len()].id.clone()),
+                                ),
+                                None => (None, None),
+                            }
+                        } else {
+                            (None, None)
+                        };
                         return gift_detail_view(
                             ctx,
                             gift,
@@ -5123,6 +5224,8 @@ fn GiftsModal() -> impl IntoView {
                             confirm_upgrade,
                             busy_upgrade,
                             upgrade_error,
+                            prev_gid,
+                            next_gid,
                         );
                     }
                 }
@@ -5135,6 +5238,7 @@ fn GiftsModal() -> impl IntoView {
                 catalog.sort_by(|a, b| {
                     b.ts.partial_cmp(&a.ts)
                         .unwrap_or(std::cmp::Ordering::Equal)
+                        .then_with(|| a.id.cmp(&b.id))
                 });
                 gift_market_view(
                     balance,

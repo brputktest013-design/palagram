@@ -2772,6 +2772,18 @@ button.rp span {
     background: rgba(0, 0, 0, .4);
 }
 
+.gft-dicon:disabled {
+    opacity: .35;
+    cursor: default;
+    pointer-events: none;
+}
+
+.gft-dnav {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
 .gft-dsticker {
     width: 120px;
     height: 120px;
