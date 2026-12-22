@@ -1,3 +1,90 @@
+/// 80 официальных цветов фонов Telegram (порядок как в конфиге xmas_stocking).
+/// Новые seed с префиксом `v2:<n>` выбирают цвет `n % 80` и настоящий паттерн
+/// подарка из `gifts/patterns/<id>.svg`; старые seed без префикса сохраняют
+/// прежние SVG-фоны из `gifts/bg`.
+pub const PALETTE: &[(&str, &str)] = &[
+    ("Black", "#141418"),
+    ("Electric Purple", "#a020f0"),
+    ("Lavender", "#b57edc"),
+    ("Cyberpunk", "#ff2e88"),
+    ("Electric Indigo", "#6f00ff"),
+    ("Neon Blue", "#1f51ff"),
+    ("Navy Blue", "#0a2a66"),
+    ("Sapphire", "#0f52ba"),
+    ("Sky Blue", "#70b8f0"),
+    ("Azure Blue", "#007fff"),
+    ("Pacific Cyan", "#00a9c7"),
+    ("Aquamarine", "#6fe0c8"),
+    ("Pacific Green", "#1f9e83"),
+    ("Emerald", "#2fbf71"),
+    ("Mint Green", "#7fe0a8"),
+    ("Malachite", "#0bda51"),
+    ("Shamrock Green", "#009e60"),
+    ("Lemongrass", "#9dc209"),
+    ("Light Olive", "#a8b55a"),
+    ("Satin Gold", "#d4a437"),
+    ("Pure Gold", "#f2c230"),
+    ("Amber", "#ffbf00"),
+    ("Caramel", "#c68e17"),
+    ("Orange", "#ff7f24"),
+    ("Carrot Juice", "#ed9121"),
+    ("Coral Red", "#ff5a4f"),
+    ("Persimmon", "#ec5800"),
+    ("Strawberry", "#f0507a"),
+    ("Raspberry", "#d81b60"),
+    ("Mystic Pearl", "#c9c6d8"),
+    ("Fandango", "#b53389"),
+    ("Dark Lilac", "#8d6cab"),
+    ("English Violet", "#5b3f6b"),
+    ("Moonstone", "#6fa9c4"),
+    ("Pine Green", "#01796f"),
+    ("Hunter Green", "#355e3b"),
+    ("Pistachio", "#93c572"),
+    ("Khaki Green", "#7a8b3a"),
+    ("Desert Sand", "#d9b98f"),
+    ("Cappuccino", "#b98d6f"),
+    ("Rosewood", "#7a1f2b"),
+    ("Ivory White", "#e8e2d0"),
+    ("Platinum", "#c9c7c5"),
+    ("Roman Silver", "#838996"),
+    ("Steel Grey", "#6c7a86"),
+    ("Silver Blue", "#6e91b3"),
+    ("Burgundy", "#800020"),
+    ("Indigo Dye", "#00416a"),
+    ("Midnight Blue", "#191970"),
+    ("Onyx Black", "#353839"),
+    ("Battleship Grey", "#7d817d"),
+    ("Purple", "#7a2bb8"),
+    ("Grape", "#6f2da8"),
+    ("Cobalt Blue", "#0047ab"),
+    ("French Blue", "#0072bb"),
+    ("Turquoise", "#40d0c8"),
+    ("Jade Green", "#00a86b"),
+    ("Copper", "#b87333"),
+    ("Chestnut", "#954535"),
+    ("Chocolate", "#7b4a2d"),
+    ("Marine Blue", "#1f5f8b"),
+    ("Tactical Pine", "#3b5323"),
+    ("Gunship Green", "#4a5d23"),
+    ("Dark Green", "#1f5c33"),
+    ("Seal Brown", "#59260b"),
+    ("Rifle Green", "#444c38"),
+    ("Ranger Green", "#52613c"),
+    ("Camo Green", "#6b7a55"),
+    ("Feldgrau", "#4d5d53"),
+    ("Gunmetal", "#3a454d"),
+    ("Deep Cyan", "#008b8b"),
+    ("Mexican Pink", "#e4007c"),
+    ("Tomato", "#ff6347"),
+    ("Fire Engine", "#ce2029"),
+    ("Celtic Blue", "#246bce"),
+    ("Old Gold", "#c9a83b"),
+    ("Burnt Sienna", "#d9663d"),
+    ("Carmine", "#a4161a"),
+    ("Mustard", "#d9b23c"),
+    ("French Violet", "#8806ce"),
+];
+
 /// Настоящие фоны подарочных карточек Telegram, собранные из публичных страниц t.me/nft.
 /// Путь относительный: файлы копируются в `dist/gifts/bg` вместе с остальными подарками.
 fn list_for(id: &str) -> &'static [&'static str] {
@@ -137,29 +224,106 @@ fn seed_hash(seed: &str) -> usize {
     hash as usize
 }
 
-/// Настоящий фон Telegram для подарка. Выбирается независимо от модели:
-/// по отдельному атрибуту `bg` (seed) из коллекционного подарка.
-pub fn background_for_seed(id: &str, seed: &str) -> Option<&'static str> {
-    let id = id.strip_prefix("tg_").unwrap_or(id);
-    let mut list = list_for(id);
-    if list.is_empty() {
+fn catalog_short(id: &str) -> &str {
+    id.trim().strip_prefix("tg_").unwrap_or(id.trim())
+}
+
+/// Путь к прозрачному SVG только с паттерном подарка (без градиента).
+/// У Scared Cat и кастомных подарков своего паттерна нет — для них
+/// используются 189 настоящих SVG-фонов.
+pub fn pattern_path_for(id: &str) -> Option<String> {
+    let short = catalog_short(id);
+    if short.is_empty() || short == "scared_cat" || list_for(short).is_empty() {
+        return None;
+    }
+    Some(format!("gifts/patterns/{short}.svg"))
+}
+
+/// `v2:<n>` — новый формат seed для фонов из палитры. Старые seed
+/// (числа, `base:*` и т.п.) продолжают выбирать прежние SVG.
+fn v2_index(seed: &str) -> Option<usize> {
+    let raw = seed.trim().strip_prefix("v2:")?;
+    let n: usize = raw.parse().ok()?;
+    Some(n % PALETTE.len())
+}
+
+fn legacy_list(id: &str) -> &'static [&'static str] {
+    let own = list_for(catalog_short(id));
+    if own.is_empty() {
         // Подарки, созданные в админ-панели (без собственного набора фонов),
         // используют все фоны Scared Cat.
-        list = list_for("scared_cat");
+        list_for("scared_cat")
+    } else {
+        own
     }
+}
+
+/// Настоящий фон Telegram для подарка. Выбирается независимо от модели:
+/// по отдельному атрибуту `bg` (seed) из коллекционного подарка.
+/// Для новых seed `v2:<n>` возвращает путь к pattern-only SVG подарка.
+pub fn background_for_seed(id: &str, seed: &str) -> Option<String> {
+    let seed = seed.trim();
+    if let Some(pattern) = pattern_path_for(id) {
+        if v2_index(seed).is_some() {
+            return Some(pattern);
+        }
+    }
+    let list = legacy_list(id);
     if list.is_empty() {
         return None;
     }
-    let seed = seed.trim();
     if seed.is_empty() {
-        return Some(list[0]);
+        return Some(list[0].to_string());
     }
-    Some(list[seed_hash(seed) % list.len()])
+    Some(list[seed_hash(seed) % list.len()].to_string())
+}
+
+/// Есть ли у seed готовый фон (SVG или паттерн из палитры).
+pub fn has_backdrop_for_seed(id: &str, seed: &str) -> bool {
+    pattern_path_for(id).is_some() && v2_index(seed).is_some()
+        || !legacy_list(id).is_empty()
+}
+
+fn mix_hex(hex: &str, target: (u8, u8, u8), pct: u32) -> String {
+    let hex = hex.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return format!("#{hex}");
+    }
+    let parse = |range: std::ops::Range<usize>| u8::from_str_radix(&hex[range], 16).unwrap_or(0);
+    let r = parse(0..2) as u32;
+    let g = parse(2..4) as u32;
+    let b = parse(4..6) as u32;
+    let mix = |a: u32, t: u8| -> u32 {
+        let t = t as u32;
+        (a * (100 - pct) + t * pct + 50) / 100
+    };
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        mix(r, target.0),
+        mix(g, target.1),
+        mix(b, target.2)
+    )
+}
+
+/// CSS-слои для `--gft-bg`: паттерн подарка поверх радиального градиента
+/// выбранного цвета (v2) либо прежний цельный SVG-фон.
+pub fn backdrop_css_for_seed(id: &str, seed: &str) -> Option<String> {
+    let seed = seed.trim();
+    if let (Some(pattern), Some(idx)) = (pattern_path_for(id), v2_index(seed)) {
+        let (_, base) = PALETTE[idx];
+        let top = mix_hex(base, (255, 255, 255), 30);
+        let bottom = mix_hex(base, (0, 0, 0), 52);
+        return Some(format!(
+            "url('./{pattern}') center / 100% 100% no-repeat, radial-gradient(circle at 50% 34%, {top} 0%, {base} 58%, {bottom} 100%) center / cover no-repeat"
+        ));
+    }
+    let path = background_for_seed(id, seed)?;
+    Some(format!("url('./{path}') center / cover no-repeat"))
 }
 
 /// Фон для конкретного коллекционного подарка: отдельный атрибут `bg`
 /// имеет приоритет, старые записи получают фон по независимому seed.
-pub fn background_for_claim(id: &str, bg: &str, fallback_seed: &str) -> Option<&'static str> {
+pub fn background_for_claim(id: &str, bg: &str, fallback_seed: &str) -> Option<String> {
     let seed = if bg.trim().is_empty() {
         fallback_seed
     } else {
@@ -169,7 +333,7 @@ pub fn background_for_claim(id: &str, bg: &str, fallback_seed: &str) -> Option<&
 }
 
 /// Старый helper для базовых карточек без коллекционного подарка.
-pub fn background_for(id: &str, level: i64) -> Option<&'static str> {
+pub fn background_for(id: &str, level: i64) -> Option<String> {
     background_for_seed(id, &format!("base:{level}"))
 }
 
@@ -228,8 +392,14 @@ fn color_name_for_path(path: &str) -> Option<&'static str> {
 
 /// Название фона Telegram (если известно), независимое от модели.
 pub fn background_name_for_seed(id: &str, seed: &str) -> Option<&'static str> {
+    let seed = seed.trim();
+    if pattern_path_for(id).is_some() {
+        if let Some(idx) = v2_index(seed) {
+            return Some(PALETTE[idx].0);
+        }
+    }
     let path = background_for_seed(id, seed)?;
-    color_name_for_path(path).or(Some("Фон Telegram"))
+    color_name_for_path(&path).or(Some("Фон Telegram"))
 }
 
 
@@ -250,7 +420,7 @@ mod tests {
             let custom = background_for_seed("g123admin", &seed).expect("fallback backdrop");
             let scared = background_for_seed("scared_cat", &seed).expect("scared backdrop");
             assert_eq!(custom, scared);
-            assert!(scared_path(custom));
+            assert!(scared_path(&custom));
             assert!(background_for_seed("g_custom", &seed).is_some());
             assert!(background_for_seed("tg_g123admin", &seed).is_some());
             // Собственный набор фонов у каталожных подарков сохраняется.
@@ -265,7 +435,80 @@ mod tests {
         }
         assert_eq!(seen.len(), all.len(), "доступны все 189 уникальных фонов Scared Cat");
         for path in seen {
-            assert!(std::path::Path::new(path).exists(), "нет файла {path}");
+            assert!(std::path::Path::new(&path).exists(), "нет файла {path}");
         }
+    }
+
+    #[test]
+    fn v2_palette_backdrops_cover_all_catalog_gifts() {
+        assert_eq!(PALETTE.len(), 80);
+        let colors: std::collections::HashSet<&str> = PALETTE.iter().map(|(_, c)| *c).collect();
+        assert_eq!(colors.len(), 80, "все цвета палитры уникальны");
+        for seed in 0..80 {
+            let seed = format!("v2:{seed}");
+            let path = background_for_seed("durovs_cap", &seed).expect("pattern");
+            assert_eq!(path, "gifts/patterns/durovs_cap.svg");
+            let css = backdrop_css_for_seed("durovs_cap", &seed).expect("css");
+            assert!(css.contains("url('./gifts/patterns/durovs_cap.svg')"));
+            assert!(css.contains(PALETTE[seed[3..].parse::<usize>().unwrap()].1));
+            assert_eq!(
+                background_name_for_seed("durovs_cap", &seed),
+                Some(PALETTE[seed[3..].parse::<usize>().unwrap()].0)
+            );
+        }
+        assert_eq!(background_name_for_seed("durovs_cap", "v2:80"), Some("Black"));
+        assert_eq!(background_name_for_seed("durovs_cap", "v2:81"), Some("Electric Purple"));
+        let mut names = std::collections::HashSet::new();
+        for seed in 0..80 {
+            let _ = names.insert(background_name_for_seed("toy_bear", &format!("v2:{seed}")));
+        }
+        assert_eq!(names.len(), 80);
+        // Старые seed без v2 не меняют прежние привязки.
+        let legacy = background_for_seed("algorithm_cup", "123456").expect("legacy");
+        assert!(legacy.starts_with("gifts/bg/algorithm_cup_"));
+        assert!(std::path::Path::new(&legacy).exists());
+        // Все 116 подарочных паттернов существуют; Scared Cat и кастомы их не используют.
+        let mut patterns = 0;
+        for sym in [
+            "algorithm_cup", "artisan_brick", "astral_shard", "bday_candle", "berry_box",
+            "big_year", "bling_binky", "bonded_ring", "bow_tie", "bunny_muffin", "candy_cane",
+            "chill_flame", "clover_pin", "cookie_heart", "crystal_ball", "cupid_charm",
+            "desk_calendar", "diamond_ring", "durovs_cap", "durovs_glasses", "easter_egg",
+            "electric_skull", "eternal_candle", "eternal_rose", "evil_eye", "faith_amulet",
+            "flying_broom", "fresh_socks", "gem_signet", "genie_lamp", "ginger_cookie",
+            "hanging_star", "happy_brownie", "heart_locket", "heroic_helmet", "hex_pot",
+            "holiday_drink", "homemade_cake", "hypno_lollipop", "ice_cream", "instant_ramen",
+            "ion_gem", "ionic_dryer", "jackinthebox", "jelly_bunny", "jester_hat", "jingle_bells",
+            "jolly_chimp", "joyful_bundle", "khabibs_papakha", "kissed_frog", "liberty_figure",
+            "light_sword", "lol_pop", "loot_bag", "love_candle", "love_potion", "low_rider",
+            "lunar_snake", "lush_bouquet", "mad_pumpkin", "magic_potion", "mighty_arm",
+            "mini_oscar", "money_pot", "mood_pack", "moon_pendant", "mousse_cake", "nail_bracelet",
+            "neko_helmet", "party_sparkler", "perfume_bottle", "pet_snake", "plush_pepe",
+            "pool_float", "precious_peach", "pretty_posy", "rare_bird", "record_player",
+            "restless_jar", "sakura_flower", "santa_hat", "sharp_tongue", "signet_ring",
+            "skull_flower", "sky_stilettos", "sleigh_bell", "snake_box", "snoop_cigar",
+            "snoop_dogg", "snow_globe", "snow_mittens", "spiced_wine", "spring_basket",
+            "spy_agaric", "star_notepad", "stellar_rocket", "surge_board", "swag_bag",
+            "swiss_watch", "tama_gadget", "timeless_book", "top_hat", "toy_bear", "trapped_heart",
+            "ufc_strike", "valentine_box", "vice_cream", "victory_medal", "vintage_cigar",
+            "voodoo_doll", "westside_sign", "whip_cupcake", "winter_wreath", "witch_hat",
+            "xmas_stocking",
+        ] {
+            let path = pattern_path_for(sym).expect(sym);
+            assert!(std::path::Path::new(&path).exists(), "нет {path}");
+            assert!(backdrop_css_for_seed(sym, "v2:7").expect("css").contains(&path));
+            let _ = sym;
+            patterns += 1;
+        }
+        assert_eq!(patterns, 116);
+        assert!(pattern_path_for("scared_cat").is_none());
+        assert!(pattern_path_for("g_custom").is_none());
+        assert!(pattern_path_for("input_key").is_none());
+        // Scared Cat и кастомы с v2-семенем остаются на 189 настоящих фонах.
+        let scared = background_for_seed("tg_scared_cat", "v2:3").expect("scared");
+        assert!(scared_path(&scared));
+        let custom = background_for_seed("g_custom", "v2:3").expect("custom");
+        assert!(scared_path(&custom));
+        assert!(backdrop_css_for_seed("scared_cat", "123").expect("css").contains("gifts/bg/scared_cat_"));
     }
 }

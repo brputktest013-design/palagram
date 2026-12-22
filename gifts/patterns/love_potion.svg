@@ -1,0 +1,63 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="420" height="280" viewBox="0 0 420 280">
+<defs>
+<filter id="pcf"><feFlood flood-color="#000000"/><feComposite in2="SourceGraphic" operator="in"/></filter>
+<g id="fullPattern">
+        <g opacity="0.212890625" transform="translate(140.5761, 13.79)">
+          <use xlink:href="#pat" transform="scale(0.3)"></use>
+        </g>
+        <g opacity="0.212890625" transform="translate(249.465, 13.79)">
+          <use xlink:href="#pat" transform="scale(0.3)"></use>
+        </g>
+        <g opacity="0.223865327" transform="translate(291.8539, 102.7918)">
+          <use xlink:href="#pat" transform="scale(0.3)"></use>
+        </g>
+        <g opacity="0.223865327" transform="translate(98.1872, 102.7918)">
+          <use xlink:href="#pat" transform="scale(0.3)"></use>
+        </g>
+        <g opacity="0.221633185" transform="translate(276.2551, 176.2043)">
+          <use xlink:href="#pat" transform="scale(0.277)"></use>
+        </g>
+        <g opacity="0.123046875" transform="translate(196.144, 188.6412)">
+          <use xlink:href="#pat" transform="scale(0.277)"></use>
+        </g>
+        <g opacity="0.221633185" transform="translate(116.0329, 176.2043)">
+          <use xlink:href="#pat" transform="scale(0.277)"></use>
+        </g>
+        <g opacity="0.189569382" transform="translate(355.0988, 79.3286)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.260904948" transform="translate(292.0988, 52.1228)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.146437872" transform="translate(334.0988, 17.5326)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.153087798" transform="translate(198.7654, -5.7866)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.145321801" transform="translate(63.4321, 17.5326)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.260904948" transform="translate(105.4321, 52.1228)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.165899368" transform="translate(42.4321, 79.3286)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.165899368" transform="translate(72.7654, 155.8935)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.10500372" transform="translate(49.4321, 205.6413)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.10500372" transform="translate(344.2099, 205.6413)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+        <g opacity="0.152669271" transform="translate(337.2099, 155.8935)">
+          <use xlink:href="#pat" transform="scale(0.2247)"></use>
+        </g>
+</g>
+<image id="pat" x="0" y="0" width="100" height="100" xlink:href="data:image/webp;base64,UklGRmgKAABXRUJQVlA4WAoAAAAQAAAAfwAAfwAAQUxQSPwJAAAB8IZt27E3+v8d9507aox22jTTlEvT1LZt27Zt27btPvPUtm3bbidpvOwvrvM8r+O87nveR8QEkNOH5KvTquuAUSP7d21TK08w/af6lxmw5V40TP57Y3mXAu7/BZ4VZt4F/797Oqdzbb6t9sZA+6Uuga7KXmFdNKwZuym/KwoY8ApWPlzW1UTM+g2rn8jtStKtToITJi9J6SqCp8fBSb82dAmeg3/AiTcEOl+Zh3Du1/mcLHQNnP5PE6dq+xWucLzzpD4AFznNWWp+hsuc6hQpFsOVTnGCyPtwrRMsV/MXXG0za9lGwvVGZ7dSil2w8M8bOxdOGTFs4tytV3/pwUM/6wRfgFUvz2jwNyln67wjVgO2WSbtPZhMGJuBJX5P27+I07/NTT50sUjWVzB5JReNY7jRK4T4q95g+x5qichPUE8a7UZVYXp3MdLr1vM3ExZbIdM7qL8qThTxzUTiiqykP8stpuS8+iJeQX17IJHHZajvzEqW9N7FgzPa/noK5aT+REQToXyhKFnVbQ0PGmjyugjlH5WJiLLEq3zvZCPr2nfxnNVj2wrl+1nIeACK61ORRnuWQpUatqmUyU1G3pdZkEfLeCgf8Cdjbcg/1yR2e/4Be39CnHh3SBoRZYtnWa6jNpQ3uZPRdk+29y/iDh7xASYT96QX0DiWP0F8Ed+VFtlJWA3iuK7EnXFBNBh/NxZ4PeZAPzbHBaiOJ+lx0cv8xBy0PAm8Sc0MVJ7lIttEqPYlaW4ID4cQc8NPYP8TZaDLHEmBTPkSVXqRfJJgkp3Etl6XDpdVcF8InacE3ThQh8dxA4qjSPExgIQ2JO8CIC5SEnoBeosYguI4FvAMheIsUswE4Gd5UjwOAANF4Q9gNu7omC7th+/8LBltoC0cj1hS/auwglRTxeBVDlLdZmgniHgFsyvSktCzwyPBfkEtDoRzzIV8m12J8nUNIuVcP4BrXobgBzA7kRS91hq+CMJYKjBExMtOuZPeNB0aehAReZ6D2Vg/FaJ+AH4J6BtHe4bVkL5JRRZdAtM/I9RoBfBadIpjnLlsSZLYAmTRRmBMujIlUsXzGi6KFnCsNbcT0tZk0fCfHMa9GWWUckIuUXeOk6ZyQjqPhIM2mEkx8sjjnS2VdoA9ppVMsT3Hc1NzJScdAvsPFFaLfArjfi9ZFejsZa4jxysznt9EH1ORsBAwVclxDeIZEvsjLUlVTHXieGKmEcR1STwMeKxUH9LkQFFj6H3na6YLx10zh0QbSXoMQA6VKTKUF13VhDFmunFcN5EuWfAhWOIVC2CUynyFWoJy0P3czCiOiyaGQViLpBUA4KZKG4UwwUFtKGhiO8dpE6cE60k+2YCMCkHvJf+QMSP0TzfxkGOjmk+C4X2QxF77l+BgOhlVjRW8TiPoZoFzat7JHEPVqsJYl4Tpxr6GNHFnaQllOxiNj0sCSLjHAi/U8oOzptosw1kyljyQBPUbdUVE9pQkdfyyQJxaW5YMarcNxQQPYPqbTLUorBiitIMj2qbknQxgFwnz7UgwcaYYR1NLBKv4xXJcIuW8AJIiRURhY94pnKtArD2tkGhTaQnOBWrNASwlVUerBMHDisQ81gofSXUfSxW1iUBMmBLRVkEB4p5thTsqIQkc0Z5qm4EJZLKL4RWxD7TCVpUu4NxN6l1wz99MVsN8vnpW6Kpgf8TSzgRl8CXT7wCU58tthWwKjcGa2gznBuCHQ5LWZsr+Vt8nkttusVwmYfm8GtoDG0kYeBRn3SU9L+cz0GR9CxVqgrW/oCMQxZcRaChIcxtABlF4PFYIsiRpy65wkSUuxODxFmjJR09i/AxZXgBI8BbNBU4JaIquEyRvANb1ZGwDoJGGyEJEROFvAOAiCR0/gC82gftNTQ1kXi95ihts9wDU1SAMvAvjTFFFACgioPA7Ws7aZCPBeoeMNQCguibP0xC2Fs0zzBVRwAENcdlIGh7D011w2lBB0zyIC4vOGuIiRETlL7GNJvkWsP4MMBSBMZda2sqZTdSCNFD0w4BD7hJyRDMdd8jqgXcEGXcJUqrYZgPY7q0S9lXyi4ShEO9yk1QE75Mgkqb+wvPZ15An2ZBoU+kK40yVHZC+FP0twc0Khrzrknl+ZCX5XvD2JeNRGN+Q6inBW4VykN8UZZIBH2+e+Qjm+Eok7wTeN16GqhBeVroi+C5z3FE4LUqrojG2JslzRjN1IiJyuyvapDRJsE3WFornRRRtgZiKJA95Dt6bDkNHiAcqpTgL4FGYxHZf5a7khr7fpUjuOAbepPxERL4fJBWUyF53VHNvktaE6hvJbG2fi5DiPDBPI+NYSFOqmTyuFG0T5dB1Ji0p9gTzU29DVJzkLfGHQz2ziM5pSZ7mRortwF2WiMjtEqT/19DfRFNJjj8avtUk1SbJXPPIOAjyIRqumJgloU58e/4m1TqJYD7nboiMVcjBFwKTN2XUL57nUVVSbp0A5o9hRET2C5C/JP46ZlBIRoVfMNxvbifloeBOLEXGQVBcoGGWqTUK5N3prlrMpio2UrYvBHsfMpZMUKmi4Zyp2BAFIio55uhPAMmfL0yr6UcmQ/eDfT4Zwz5AMcZLwxdTWKVmdAtO4yDG4m/Avt5m8DgP1d3EHwDG+qZ4bYMTwf4/BxkXQbmyhvwc38IsEHUa/Ce8yNgWyg9tGipx4JyvLq8JCeA/6kvGaglq3UljfRacC9Rib/QUGrd5kLH0Hyj/8tXRmgdP8/DZG92FzkV2Mhb8DfU5pLMDE2In+PMEdbsHraNJmOMbTGbW0oQL+NzT35RHpU2x0PpvIxLm/gCTe0hrDT4g7p9WmdwkwUUGH/4DzQ+jSFjhF0wmRekppcMYf+/Avn37rv6ABXf5k7B5AswuI73pdFk3uruNhINgOiZMkz3ONZzJRELfDTA/kHQ/cAWx/ewkzP0I5q87tG10AbszkLhrHMwn5SftnZ3uYWUSR+wF52TSH+Vk73q5k9B9UAw4zzksYHvjTC86e5K49B2wfk9HVpzhPI9aO0hc9DCYa5ElCzjL7cZ2EhfeD+6hZNF7zvBnUyUbCb3bXAb7SrJqW+ud7uBPQlvh2d/Af9TdMh7vrPVwTEYSepSe/Ro6LwWQdXtbJ+b/3TKQMVXZwYdioPdSAFnYcdcqjTxtwZFlusw/8Rn6LweQpcta5cW7BFj1TABZfIVFLLzZk6zufde1TLSR9bNFu5DYduSU5WJdxt2c5KRV413EIm9y2qq/XMHXOuTMWR8437605Nz+O5zsYVVy/nrvnehXf3dyhQGLk50kYXkqcpWRm5Kd4Ne0cHKlUVsSLfamvz+52tRDnlondmdDd3LFtnJL3lohYW8LP3LheUeej9ORdHV2/SBy+e75Oq+8+sXcj8ubRlf0o/9Qn6iq7XsOGj1l9qQh3VvVLRJCTgxWUDggRgAAAHAGAJ0BKoAAgAA+USiSRyOioaEgiABwCglpbuF0kABPbYi8QVHPbEXiCo57Yi8QVHPbEXiCo57Yi8QTYAD+/7X0AAAAAAA=" href="data:image/webp;base64,UklGRmgKAABXRUJQVlA4WAoAAAAQAAAAfwAAfwAAQUxQSPwJAAAB8IZt27E3+v8d9507aox22jTTlEvT1LZt27Zt27btPvPUtm3bbidpvOwvrvM8r+O87nveR8QEkNOH5KvTquuAUSP7d21TK08w/af6lxmw5V40TP57Y3mXAu7/BZ4VZt4F/797Oqdzbb6t9sZA+6Uuga7KXmFdNKwZuym/KwoY8ApWPlzW1UTM+g2rn8jtStKtToITJi9J6SqCp8fBSb82dAmeg3/AiTcEOl+Zh3Du1/mcLHQNnP5PE6dq+xWucLzzpD4AFznNWWp+hsuc6hQpFsOVTnGCyPtwrRMsV/MXXG0za9lGwvVGZ7dSil2w8M8bOxdOGTFs4tytV3/pwUM/6wRfgFUvz2jwNyln67wjVgO2WSbtPZhMGJuBJX5P27+I07/NTT50sUjWVzB5JReNY7jRK4T4q95g+x5qichPUE8a7UZVYXp3MdLr1vM3ExZbIdM7qL8qThTxzUTiiqykP8stpuS8+iJeQX17IJHHZajvzEqW9N7FgzPa/noK5aT+REQToXyhKFnVbQ0PGmjyugjlH5WJiLLEq3zvZCPr2nfxnNVj2wrl+1nIeACK61ORRnuWQpUatqmUyU1G3pdZkEfLeCgf8Cdjbcg/1yR2e/4Be39CnHh3SBoRZYtnWa6jNpQ3uZPRdk+29y/iDh7xASYT96QX0DiWP0F8Ed+VFtlJWA3iuK7EnXFBNBh/NxZ4PeZAPzbHBaiOJ+lx0cv8xBy0PAm8Sc0MVJ7lIttEqPYlaW4ID4cQc8NPYP8TZaDLHEmBTPkSVXqRfJJgkp3Etl6XDpdVcF8InacE3ThQh8dxA4qjSPExgIQ2JO8CIC5SEnoBeosYguI4FvAMheIsUswE4Gd5UjwOAANF4Q9gNu7omC7th+/8LBltoC0cj1hS/auwglRTxeBVDlLdZmgniHgFsyvSktCzwyPBfkEtDoRzzIV8m12J8nUNIuVcP4BrXobgBzA7kRS91hq+CMJYKjBExMtOuZPeNB0aehAReZ6D2Vg/FaJ+AH4J6BtHe4bVkL5JRRZdAtM/I9RoBfBadIpjnLlsSZLYAmTRRmBMujIlUsXzGi6KFnCsNbcT0tZk0fCfHMa9GWWUckIuUXeOk6ZyQjqPhIM2mEkx8sjjnS2VdoA9ppVMsT3Hc1NzJScdAvsPFFaLfArjfi9ZFejsZa4jxysznt9EH1ORsBAwVclxDeIZEvsjLUlVTHXieGKmEcR1STwMeKxUH9LkQFFj6H3na6YLx10zh0QbSXoMQA6VKTKUF13VhDFmunFcN5EuWfAhWOIVC2CUynyFWoJy0P3czCiOiyaGQViLpBUA4KZKG4UwwUFtKGhiO8dpE6cE60k+2YCMCkHvJf+QMSP0TzfxkGOjmk+C4X2QxF77l+BgOhlVjRW8TiPoZoFzat7JHEPVqsJYl4Tpxr6GNHFnaQllOxiNj0sCSLjHAi/U8oOzptosw1kyljyQBPUbdUVE9pQkdfyyQJxaW5YMarcNxQQPYPqbTLUorBiitIMj2qbknQxgFwnz7UgwcaYYR1NLBKv4xXJcIuW8AJIiRURhY94pnKtArD2tkGhTaQnOBWrNASwlVUerBMHDisQ81gofSXUfSxW1iUBMmBLRVkEB4p5thTsqIQkc0Z5qm4EJZLKL4RWxD7TCVpUu4NxN6l1wz99MVsN8vnpW6Kpgf8TSzgRl8CXT7wCU58tthWwKjcGa2gznBuCHQ5LWZsr+Vt8nkttusVwmYfm8GtoDG0kYeBRn3SU9L+cz0GR9CxVqgrW/oCMQxZcRaChIcxtABlF4PFYIsiRpy65wkSUuxODxFmjJR09i/AxZXgBI8BbNBU4JaIquEyRvANb1ZGwDoJGGyEJEROFvAOAiCR0/gC82gftNTQ1kXi95ihts9wDU1SAMvAvjTFFFACgioPA7Ws7aZCPBeoeMNQCguibP0xC2Fs0zzBVRwAENcdlIGh7D011w2lBB0zyIC4vOGuIiRETlL7GNJvkWsP4MMBSBMZda2sqZTdSCNFD0w4BD7hJyRDMdd8jqgXcEGXcJUqrYZgPY7q0S9lXyi4ShEO9yk1QE75Mgkqb+wvPZ15An2ZBoU+kK40yVHZC+FP0twc0Khrzrknl+ZCX5XvD2JeNRGN+Q6inBW4VykN8UZZIBH2+e+Qjm+Eok7wTeN16GqhBeVroi+C5z3FE4LUqrojG2JslzRjN1IiJyuyvapDRJsE3WFornRRRtgZiKJA95Dt6bDkNHiAcqpTgL4FGYxHZf5a7khr7fpUjuOAbepPxERL4fJBWUyF53VHNvktaE6hvJbG2fi5DiPDBPI+NYSFOqmTyuFG0T5dB1Ji0p9gTzU29DVJzkLfGHQz2ziM5pSZ7mRortwF2WiMjtEqT/19DfRFNJjj8avtUk1SbJXPPIOAjyIRqumJgloU58e/4m1TqJYD7nboiMVcjBFwKTN2XUL57nUVVSbp0A5o9hRET2C5C/JP46ZlBIRoVfMNxvbifloeBOLEXGQVBcoGGWqTUK5N3prlrMpio2UrYvBHsfMpZMUKmi4Zyp2BAFIio55uhPAMmfL0yr6UcmQ/eDfT4Zwz5AMcZLwxdTWKVmdAtO4yDG4m/Avt5m8DgP1d3EHwDG+qZ4bYMTwf4/BxkXQbmyhvwc38IsEHUa/Ce8yNgWyg9tGipx4JyvLq8JCeA/6kvGaglq3UljfRacC9Rib/QUGrd5kLH0Hyj/8tXRmgdP8/DZG92FzkV2Mhb8DfU5pLMDE2In+PMEdbsHraNJmOMbTGbW0oQL+NzT35RHpU2x0PpvIxLm/gCTe0hrDT4g7p9WmdwkwUUGH/4DzQ+jSFjhF0wmRekppcMYf+/Avn37rv6ABXf5k7B5AswuI73pdFk3uruNhINgOiZMkz3ONZzJRELfDTA/kHQ/cAWx/ewkzP0I5q87tG10AbszkLhrHMwn5SftnZ3uYWUSR+wF52TSH+Vk73q5k9B9UAw4zzksYHvjTC86e5K49B2wfk9HVpzhPI9aO0hc9DCYa5ElCzjL7cZ2EhfeD+6hZNF7zvBnUyUbCb3bXAb7SrJqW+ud7uBPQlvh2d/Af9TdMh7vrPVwTEYSepSe/Ro6LwWQdXtbJ+b/3TKQMVXZwYdioPdSAFnYcdcqjTxtwZFlusw/8Rn6LweQpcta5cW7BFj1TABZfIVFLLzZk6zufde1TLSR9bNFu5DYduSU5WJdxt2c5KRV413EIm9y2qq/XMHXOuTMWR8437605Nz+O5zsYVVy/nrvnehXf3dyhQGLk50kYXkqcpWRm5Kd4Ne0cHKlUVsSLfamvz+52tRDnlondmdDd3LFtnJL3lohYW8LP3LheUeej9ORdHV2/SBy+e75Oq+8+sXcj8ubRlf0o/9Qn6iq7XsOGj1l9qQh3VvVLRJCTgxWUDggRgAAAHAGAJ0BKoAAgAA+USiSRyOioaEgiABwCglpbuF0kABPbYi8QVHPbEXiCo57Yi8QVHPbEXiCo57Yi8QTYAD+/7X0AAAAAAA="/>
+</defs>
+<use xlink:href="#fullPattern" href="#fullPattern" filter="url(#pcf)"/>
+</svg>

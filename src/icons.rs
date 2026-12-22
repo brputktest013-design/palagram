@@ -58,6 +58,8 @@ pub fn icon(name: &str, size: u32, filled: bool) -> AnyView {
         "info" => "M12 22a10 10 0 100-20 10 10 0 000 20zM12 11v6M12 8h.01",
         "zap" => "M13 2L3 14h9l-1 8 10-12h-9l1-8z",
         "vibrate" => "M8 5h8v14H8zM4 8v8M20 8v8M2 10v4M22 10v4",
+        "gift" => "M20 12v9H4v-9M2 7h20v5H2zM12 22V7M12 7H7.5a2.5 2.5 0 010-5C11 2 12 7 12 7zM12 7h4.5a2.5 2.5 0 000-5C13 2 12 7 12 7z",
+        "crown" => "M3 18h18M4 18L2 7l5 4 5-7 5 7 5-4-2 11z",
         _ => "M12 22a10 10 0 100-20 10 10 0 000 20z",
     };
     let fill_value = if filled { "currentColor" } else { "none" };

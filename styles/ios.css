@@ -1465,6 +1465,26 @@ html.ios .gft-mgrid {
     gap: 8px;
 }
 
+html.ios .gft-pcard {
+    border-radius: 14px;
+}
+
+html.ios .gft-dbody .gft-info,
+html.ios .gft-dbody .gft-givebox {
+    border: 0;
+    background: rgba(120, 120, 128, 0.16);
+}
+
+html.ios .gft-primary,
+html.ios .gft-secondary {
+    border-radius: 14px;
+}
+
+html.ios .gft-secondary {
+    border: 0;
+    background: rgba(120, 120, 128, 0.24);
+}
+
 html.ios .gft-mbtn {
     background: var(--ac);
     color: #fff;
@@ -1494,13 +1514,13 @@ html.ios .gft-stage .gft-art {
 
 html.ios .gft-stage.gft-th {
     background:
-        var(--gft-bg, none) center / cover no-repeat,
+        var(--gft-bg, none),
         linear-gradient(
             145deg,
             var(--g1, #3f3f46),
             var(--g2, #18181b) 58%,
             var(--g3, #0c0c10)
-        ) !important;
+        ) center / cover no-repeat !important;
 }
 
 html.ios .gft-wallet-ic {

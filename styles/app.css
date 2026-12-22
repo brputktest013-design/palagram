@@ -2500,30 +2500,137 @@ button.rp span {
     line-height: 1;
 }
 
+.gft-pgrid,
 .gft-mgrid {
     display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
     padding: 2px 0 8px;
 }
 
+/* Карточка подарка в коллекции / профиле (в духе Telegram) */
+.gft-pcard {
+    position: relative;
+    width: 100%;
+    aspect-ratio: 0.86;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 16px 8px 12px;
+    border-radius: 16px;
+    border: 1px solid rgba(255, 255, 255, .07);
+    background: linear-gradient(180deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, .03));
+    color: var(--tx);
+    overflow: hidden;
+    cursor: pointer;
+    transition: transform .15s ease, border-color .2s ease;
+}
+
+.gft-pcard:active {
+    transform: scale(.96);
+}
+
+.gft-pcard.gft-th {
+    border-color: rgba(255, 255, 255, .12);
+}
+
+.gft-psticker {
+    position: relative;
+    z-index: 2;
+    width: min(74px, 62%);
+    aspect-ratio: 1 / 1;
+    display: grid;
+    place-items: center;
+}
+
+.gft-psticker img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .35));
+}
+
+.gft-psticker span {
+    font-size: 40px;
+    line-height: 1;
+}
+
+.gft-pribbon {
+    position: absolute;
+    top: 9px;
+    right: -30px;
+    z-index: 4;
+    width: 110px;
+    padding: 3px 0;
+    transform: rotate(45deg);
+    background: linear-gradient(180deg, #ffd166, #e0a52f);
+    box-shadow: 0 3px 8px rgba(0, 0, 0, .28);
+    color: #1d1d1f;
+    font-size: 9.5px;
+    font-weight: 800;
+    line-height: 1.2;
+    letter-spacing: .02em;
+    text-align: center;
+    white-space: nowrap;
+    pointer-events: none;
+}
+
+.gft-pribbon span {
+    display: inline-block;
+}
+
+.gft-pribbon.sold {
+    background: linear-gradient(180deg, #ff6b63, #d92d20);
+    color: #fff;
+}
+
+.gft-pbadge {
+    position: absolute;
+    bottom: 7px;
+    left: 50%;
+    z-index: 2;
+    transform: translateX(-50%);
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(0, 0, 0, .42);
+    border: 1px solid rgba(255, 255, 255, .12);
+    color: #fff;
+    font-size: 9.5px;
+    font-weight: 600;
+    line-height: 1.3;
+    white-space: nowrap;
+    -webkit-backdrop-filter: blur(6px);
+    backdrop-filter: blur(6px);
+}
+
+.gft-pbadge.up {
+    background: color-mix(in srgb, var(--ac) 48%, rgba(0, 0, 0, .4));
+    border-color: color-mix(in srgb, var(--ac) 55%, transparent);
+}
+
+/* Карточка маркета */
 .gft-mcard {
     position: relative;
-    display: grid;
-    justify-items: center;
-    gap: 5px;
-    padding: 12px 10px 10px;
-    border-radius: 20px;
-    background: linear-gradient(180deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, .028));
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 10px;
+    min-height: 128px;
+    padding: 14px 6px 10px;
+    border-radius: 16px;
+    background: linear-gradient(180deg, rgba(255, 255, 255, .065), rgba(255, 255, 255, .03));
     border: 1px solid rgba(255, 255, 255, .08);
     color: var(--tx);
     text-align: center;
     overflow: hidden;
+    cursor: pointer;
     transition: transform .15s ease, border-color .2s ease, box-shadow .2s ease;
 }
 
 .gft-mcard:active {
-    transform: scale(.97);
+    transform: scale(.96);
 }
 
 .gft-mcard:hover {
@@ -2535,291 +2642,377 @@ button.rp span {
     box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ac) 16%, transparent);
 }
 
-.gft-mcount {
-    position: absolute;
-    top: 8px;
-    right: 8px;
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--ac) 28%, rgba(0, 0, 0, .55));
-    border: 1px solid color-mix(in srgb, var(--ac) 48%, transparent);
-    color: #fff;
-    font-size: 10px;
-    font-weight: 700;
-    line-height: 1.2;
-}
-
 .gft-mcard.sold {
-    opacity: .62;
+    opacity: .55;
 }
 
-.gft-mart {
-    position: relative;
-    width: 100%;
+.gft-msticker {
+    width: 72px;
+    height: 72px;
     display: grid;
     place-items: center;
-    padding: 8px 0 2px;
 }
 
-.gft-mart .gft-art {
-    width: 84px;
-    height: 84px;
-    border-radius: 24px;
+.gft-msticker img {
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
+    filter: drop-shadow(0 8px 10px rgba(0, 0, 0, .32));
 }
 
-.gft-mart .gft-art span {
-    font-size: 42px;
+.gft-msticker span {
+    font-size: 38px;
+    line-height: 1;
 }
 
-.gft-mart .gft-art img {
-    padding: 8px;
-}
-
-.gft-stock {
+.gft-mown {
     position: absolute;
-    top: 2px;
-    right: 0;
-    padding: 3px 7px;
+    top: 6px;
+    left: 6px;
+    z-index: 3;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    display: grid;
+    place-items: center;
     border-radius: 999px;
-    background: rgba(0, 0, 0, .38);
-    border: 1px solid rgba(255, 255, 255, .12);
-    color: var(--tx);
+    background: color-mix(in srgb, var(--ac) 48%, rgba(0, 0, 0, .5));
+    border: 1px solid rgba(255, 255, 255, .14);
+    color: #fff;
     font-size: 9.5px;
-    white-space: nowrap;
-}
-
-.gft-mname {
-    display: -webkit-box;
-    min-height: 2.5em;
-    overflow: hidden;
-    font-size: 13px;
-    line-height: 1.25;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
+    font-weight: 700;
+    line-height: 1;
 }
 
 .gft-price {
     display: inline-flex;
     align-items: center;
-    gap: 5px;
-    font-size: 12px;
+    gap: 4px;
+    padding: 3px 8px;
+    border-radius: 999px;
+    background: rgba(255, 187, 45, .18);
+    color: #ffc84d;
+    font-size: 11px;
     font-weight: 600;
-    color: #ffd166;
+    line-height: 1.15;
+    white-space: nowrap;
+}
+
+.gft-price.free {
+    background: rgba(255, 255, 255, .08);
+    color: var(--tx);
 }
 
 .gft-coin {
     display: inline-block;
-    width: 11px;
-    height: 11px;
+    flex: none;
+    width: 10px;
+    height: 10px;
     border-radius: 50%;
     background: radial-gradient(circle at 35% 30%, #fff3c4, #ffc94a 45%, #c98a16);
-    box-shadow: 0 0 6px rgba(255, 201, 74, .45);
+    box-shadow: 0 0 6px rgba(255, 201, 74, .4);
 }
 
-.gft-mbtn {
-    width: 100%;
-    margin-top: 3px;
-    padding: 6px 8px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--ac) 26%, rgba(255, 255, 255, .05));
-    border: 1px solid color-mix(in srgb, var(--ac) 36%, transparent);
-    color: var(--tx);
-    font-size: 11.5px;
-    font-weight: 600;
-}
-
-.gft-mcard.owned .gft-mbtn,
-.gft-mcard.sold .gft-mbtn {
-    background: rgba(255, 255, 255, .04);
-    border-color: rgba(255, 255, 255, .09);
-    color: var(--mut);
-}
-
+/* Детальная карточка подарка */
 .gft-detail {
-    display: grid;
-    gap: 12px;
-    padding-top: 6px;
+    display: flex;
+    flex-direction: column;
+    margin: -18px;
 }
 
-.gft-back {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    justify-self: start;
-    padding: 6px 11px 6px 8px;
-    border-radius: 999px;
-    background: rgba(255, 255, 255, .07);
-    border: 1px solid rgba(255, 255, 255, .09);
-    color: var(--tx);
-    font-size: 12px;
-}
-
-.gft-stage {
+.gft-dhead {
     position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 12px 16px 18px;
+    isolation: isolate;
+    overflow: hidden;
+    color: #fff;
+    background:
+        var(--gft-bg, none),
+        linear-gradient(145deg, var(--g1, #3f3f46), var(--g2, #18181b) 58%, var(--g3, #0c0c10)) center / cover no-repeat;
+}
+
+.gft-dhead > * {
+    position: relative;
+    z-index: 2;
+}
+
+.gft-dhead-top {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 2px;
+    z-index: 4;
+}
+
+.gft-dicon {
+    width: 34px;
+    height: 34px;
+    padding: 0;
     display: grid;
     place-items: center;
-    aspect-ratio: 1 / 1;
-    padding: 22px;
-    border-radius: 28px;
-    background: radial-gradient(
-        circle at 50% 32%,
-        color-mix(in srgb, var(--ac) 26%, rgba(255, 255, 255, .07)),
-        rgba(255, 255, 255, .025) 70%
-    );
-    border: 1px solid rgba(255, 255, 255, .08);
-    overflow: hidden;
+    border-radius: 50%;
+    background: rgba(0, 0, 0, .28);
+    border: 1px solid rgba(255, 255, 255, .12);
+    color: #fff;
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    transition: transform .12s ease, background .12s ease;
 }
 
-.gft-stage .gft-art {
-    width: min(78%, 286px);
-    height: auto;
-    aspect-ratio: 1 / 1;
-    border-radius: 36px;
+.gft-dicon:active {
+    transform: scale(.93);
+    background: rgba(0, 0, 0, .4);
 }
 
-/* Сцена уже содержит настоящий backdrop — внутренний квадрат не должен
-   рисовать его ещё раз со своим кропом. */
-.gft-stage > .gft-art.gft-th {
-    background: transparent !important;
+.gft-dsticker {
+    width: 120px;
+    height: 120px;
+    margin: 4px 0 6px;
+    display: grid;
+    place-items: center;
+    filter: drop-shadow(0 14px 18px rgba(0, 0, 0, .34));
 }
 
-.gft-stage > .gft-art.gft-th::before,
-.gft-stage > .gft-art.gft-th::after {
-    display: none !important;
+.gft-dart {
+    position: relative;
+    width: 100%;
+    height: 100%;
+    display: grid;
+    place-items: center;
 }
 
-.gft-stage .gft-art span {
-    font-size: 96px;
+.gft-demoji {
+    font-size: 64px;
+    line-height: 1;
 }
 
-.gft-stage .gft-art img {
-    padding: 16px;
-    filter: drop-shadow(0 18px 22px rgba(0, 0, 0, .38));
+.gft-dart > .gft-fallback {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    object-fit: contain;
 }
 
-.gft-stage .gft-lottie {
-    inset: 1%;
-    filter: drop-shadow(0 18px 22px rgba(0, 0, 0, .38));
-}
-
-.gft-detail h3 {
-    margin: 0;
-    font-size: 20px;
-    letter-spacing: -0.01em;
+.gft-dtitle {
+    margin: 2px 0;
+    font-size: 21px;
+    font-weight: 700;
+    letter-spacing: -.01em;
     text-align: center;
+    text-shadow: 0 1px 10px rgba(0, 0, 0, .3);
 }
 
-.gft-badges {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: center;
-    gap: 6px;
-}
-
-.gft-badge {
+.gft-dsub {
     display: inline-flex;
     align-items: center;
-    gap: 4px;
-    padding: 4px 10px;
+    gap: 5px;
+    font-size: 13px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, .82);
+    text-shadow: 0 1px 6px rgba(0, 0, 0, .25);
+}
+
+.gft-cdots {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    margin-top: 10px;
+}
+
+.gft-cdots button {
+    width: 7px;
+    height: 7px;
+    padding: 0;
+    border: 0;
     border-radius: 999px;
-    background: rgba(255, 255, 255, .06);
-    border: 1px solid rgba(255, 255, 255, .09);
-    color: var(--mut);
-    font-size: 11px;
+    background: rgba(255, 255, 255, .38);
+    cursor: pointer;
+    transition: width .18s ease, background .18s ease;
 }
 
-.gft-badge.on {
-    background: color-mix(in srgb, var(--ac) 28%, rgba(255, 255, 255, .05));
-    border-color: color-mix(in srgb, var(--ac) 42%, transparent);
-    color: #fff;
+.gft-cdots button.on {
+    width: 18px;
+    background: #fff;
 }
 
-.gft-stats {
-    display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+.gft-tiles {
+    width: 100%;
+    max-width: 310px;
+    display: flex;
     gap: 8px;
+    margin-top: 14px;
 }
 
-.gft-stat {
-    display: grid;
-    justify-items: center;
-    gap: 2px;
-    padding: 10px 6px;
+.gft-tile {
+    flex: 1;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 10px 8px;
+    border-radius: 16px;
+    background: rgba(0, 0, 0, .28);
+    border: 1px solid rgba(255, 255, 255, .12);
+    color: #fff;
+    font-size: 12.5px;
+    font-weight: 600;
+    cursor: pointer;
+    -webkit-backdrop-filter: blur(8px);
+    backdrop-filter: blur(8px);
+    transition: transform .12s ease, background .15s ease;
+}
+
+.gft-tile:active {
+    transform: scale(.96);
+}
+
+.gft-tile.on {
+    background: color-mix(in srgb, var(--ac) 52%, rgba(0, 0, 0, .3));
+    border-color: color-mix(in srgb, var(--ac) 62%, transparent);
+}
+
+.gft-tile:disabled {
+    opacity: .65;
+}
+
+.gft-dbody {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    padding: 14px 16px 20px;
+}
+
+.gft-info {
+    display: flex;
+    flex-direction: column;
+    padding: 2px 13px;
     border-radius: 16px;
     background: rgba(255, 255, 255, .04);
     border: 1px solid rgba(255, 255, 255, .07);
 }
 
-.gft-stat b {
-    font-size: 15px;
-}
-
-.gft-stat small {
-    color: var(--mut);
-    font-size: 10px;
-    text-align: center;
-}
-
-.gft-buycard {
-    display: grid;
-    gap: 9px;
-    padding: 12px;
-    border-radius: 20px;
-    background: rgba(255, 255, 255, .045);
-    border: 1px solid rgba(255, 255, 255, .08);
-}
-
-.gft-buyrow {
+.gft-info-row {
     display: flex;
     align-items: center;
     justify-content: space-between;
-    font-size: 12px;
-    color: var(--mut);
-}
-
-.gft-buyrow b {
-    color: var(--tx);
+    gap: 12px;
+    padding: 10px 0;
+    border-bottom: 1px solid rgba(255, 255, 255, .06);
     font-size: 13px;
 }
 
-.gft-btn-buy {
-    width: 100%;
+.gft-info-row:last-child {
+    border-bottom: 0;
 }
 
-.gft-btn-buy:disabled {
-    opacity: .55;
+.gft-info-row span {
+    color: var(--mut);
+    flex: none;
 }
 
-.gft-owned-banner {
+.gft-info-row b {
+    font-weight: 600;
+    text-align: right;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.gft-givebox {
     display: flex;
-    align-items: center;
-    justify-content: center;
+    flex-direction: column;
     gap: 8px;
     padding: 12px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, .04);
+    border: 1px solid rgba(255, 255, 255, .08);
+}
+
+.gft-giveinput {
+    width: 100%;
+    padding: 11px 14px;
     border-radius: 14px;
-    background: color-mix(in srgb, #34c759 18%, rgba(255, 255, 255, .04));
-    border: 1px solid color-mix(in srgb, #34c759 36%, transparent);
-    color: #c9f7d4;
+    font-size: 13.5px;
+}
+
+.gft-givehint {
+    font-size: 11.5px;
+    line-height: 1.35;
+    color: var(--mut);
+}
+
+.gft-dfoot {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.gft-primary {
+    width: 100%;
+    min-height: 48px;
+    padding: 12px 18px;
+    border: 0;
+    border-radius: 16px;
+    background: linear-gradient(180deg, color-mix(in srgb, var(--ac) 62%, #fff), var(--ac));
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, .5), 0 8px 22px color-mix(in srgb, var(--ac) 26%, transparent);
+    color: #12081f;
+    font-size: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: transform .15s ease, opacity .2s ease;
+}
+
+.gft-primary:active {
+    transform: scale(.98);
+}
+
+.gft-primary:disabled {
+    opacity: .45;
+    box-shadow: none;
+    cursor: default;
+}
+
+.gft-secondary {
+    width: 100%;
+    min-height: 42px;
+    padding: 10px 16px;
+    border-radius: 16px;
+    background: rgba(255, 255, 255, .06);
+    border: 1px solid rgba(255, 255, 255, .09);
+    color: var(--tx);
     font-size: 13px;
     font-weight: 600;
+    cursor: pointer;
+    transition: transform .15s ease, background .15s ease;
 }
 
-.gft-buyhint {
+.gft-secondary:active {
+    transform: scale(.98);
+}
+
+.gft-note {
+    font-size: 12px;
+    line-height: 1.35;
     color: var(--mut);
-    font-size: 11px;
-    line-height: 1.4;
+    text-align: center;
 }
 
-.gft-buyhint.warn {
+.gft-note.warn {
     color: #ffd166;
 }
 
 .gft-confirm {
     display: grid;
     gap: 7px;
-    padding: 11px;
-    border-radius: 14px;
-    background: rgba(0, 0, 0, .18);
+    padding: 11px 12px;
+    border-radius: 16px;
+    background: rgba(0, 0, 0, .2);
     border: 1px solid rgba(255, 255, 255, .08);
     font-size: 12px;
 }
@@ -2843,6 +3036,16 @@ button.rp span {
     padding: 11px 16px;
 }
 
+.gft-btn-buy {
+    width: 100%;
+    min-height: 44px;
+    font-weight: 600;
+}
+
+.gft-btn-buy:disabled {
+    opacity: .55;
+}
+
 .gft-btn-ghost {
     flex: none;
     background: rgba(255, 255, 255, .07);
@@ -2851,21 +3054,102 @@ button.rp span {
     color: var(--tx);
 }
 
-.gft-card-btn {
-    width: 100%;
+.gft-error {
+    padding: 9px 11px;
+    border-radius: 12px;
+    background: rgba(255, 69, 58, .12);
+    border: 1px solid rgba(255, 69, 58, .28);
+    color: #ffb4ae;
+    font-size: 12px;
+    line-height: 1.35;
+}
+
+.gft-empty {
+    padding: 14px 4px 16px;
+    color: var(--mut);
+    font-size: 12px;
+    line-height: 1.45;
+}
+
+.gft-sec {
+    padding: 14px 0 6px;
+    color: var(--mut);
+    font-size: 12px;
+    letter-spacing: .06em;
+    text-transform: uppercase;
+}
+
+.gft-sec-row .gft-sec {
+    padding-bottom: 4px;
+}
+
+.gft-sec-note {
+    padding-top: 14px;
+    font-size: 11px;
+    color: var(--mut);
+    white-space: nowrap;
+}
+
+.gft-search {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 12px;
+    padding: 9px 12px;
+    border-radius: 14px;
+    background: rgba(255, 255, 255, .05);
+    border: 1px solid rgba(255, 255, 255, .08);
+}
+
+.gft-search svg {
+    flex: none;
+    color: var(--mut);
+}
+
+.gft-search input {
+    flex: 1;
+    min-width: 0;
+    background: none;
+    border: 0;
+    outline: none;
     color: var(--tx);
-    font: inherit;
-    cursor: pointer;
-    transition: transform .15s ease, border-color .2s ease;
+    font-size: 13px;
 }
 
-.gft-card-btn:active {
-    transform: scale(.96);
+.gft-search input::placeholder {
+    color: var(--mut);
 }
 
-.gft-card small.gft-up {
-    color: var(--ac);
-    font-weight: 600;
+.gft-search-x {
+    flex: none;
+    width: 22px;
+    height: 22px;
+    display: grid;
+    place-items: center;
+    border-radius: 50%;
+    background: rgba(255, 255, 255, .1);
+    color: var(--tx);
+    font-size: 15px;
+    line-height: 1;
+}
+
+.lite .gft-wallet,
+.lite .gft-mcard,
+.lite .gft-pcard {
+    background: rgba(255, 255, 255, .05);
+}
+
+@media (max-width: 360px) {
+    .gft-pgrid,
+    .gft-mgrid { gap: 6px; }
+    .gft-mcard { min-height: 116px; padding: 12px 4px 8px; }
+    .gft-msticker { width: 64px; height: 64px; }
+    .gft-pcard { padding: 14px 6px 10px; }
+    .gft-psticker { width: min(64px, 60%); }
+}
+
+@media (max-width: 380px) {
+    .gft-pribbon { top: 7px; right: -34px; width: 112px; font-size: 9px; }
 }
 
 .gft-art {
@@ -2921,8 +3205,8 @@ button.rp span {
 .gft-art.gft-th,
 .gft-stage.gft-th {
     background:
-        var(--gft-bg, none) center / cover no-repeat,
-        linear-gradient(145deg, var(--g1, #3f3f46), var(--g2, #18181b) 58%, var(--g3, #0c0c10));
+        var(--gft-bg, none),
+        linear-gradient(145deg, var(--g1, #3f3f46), var(--g2, #18181b) 58%, var(--g3, #0c0c10)) center / cover no-repeat;
 }
 
 .gft-th::before {
@@ -2967,7 +3251,7 @@ button.rp span {
     --gft-pattern-size: 16px 16px;
 }
 
-.gft-grid {
+.gft-lines {
     --gft-pattern:
         linear-gradient(rgba(255, 255, 255, .3) 1px, transparent 1px),
         linear-gradient(90deg, rgba(255, 255, 255, .3) 1px, transparent 1px);
@@ -3230,8 +3514,8 @@ button.rp span {
     overflow: hidden;
     color: #fff;
     background:
-        var(--gft-bg, none) center / cover no-repeat,
-        linear-gradient(145deg, var(--g1, #3f3f46), var(--g2, #18181b) 58%, var(--g3, #0c0c10));
+        var(--gft-bg, none),
+        linear-gradient(145deg, var(--g1, #3f3f46), var(--g2, #18181b) 58%, var(--g3, #0c0c10)) center / cover no-repeat;
 }
 
 .gft-rv-hero::before {

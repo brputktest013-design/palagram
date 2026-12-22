@@ -4,7 +4,6 @@
 //! вход — анонимный или по ключу, который выдаёт Telegram-бот после проверки кода.
 //! Если конфига нет или он пустой, приложение остаётся полностью локальным.
 
-use futures_util::future::join_all;
 use gloo_net::http::Request;
 use gloo_timers::future::TimeoutFuture;
 use leptos::prelude::*;
@@ -34,6 +33,9 @@ thread_local! {
     /// Группы, чей профиль (название, аватар, описание, права) только что
     /// отправлен напрямую: не даём устаревшему снимку RTDB откатить его.
     static PENDING_META: RefCell<HashMap<String, f64>> = RefCell::new(HashMap::new());
+    /// Хэш последнего полученного дерева /palagram: если оно не изменилось,
+    /// не разбираем и не перерисовываем состояние (меньше нагрузки на UI).
+    static RTDB_TREE_HASH: RefCell<Option<u64>> = RefCell::new(None);
 }
 
 fn cache_config(config: &Config) {
@@ -612,6 +614,50 @@ async fn flush_rtdb_updates(
     Ok(())
 }
 
+async fn fetch_rtdb_tree(base: &str) -> Result<Option<Value>, String> {
+    let url = format!("{base}/palagram.json");
+    let response = Request::get(&url)
+        .send()
+        .await
+        .map_err(|error| format!("сеть: {error}"))?;
+    let status = response.status();
+    if status == 404 {
+        return Ok(None);
+    }
+    let text = response.text().await.unwrap_or_default();
+    if !(200..300).contains(&status) {
+        let value: Value = serde_json::from_str(&text).unwrap_or(Value::Null);
+        let message = value
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("HTTP ошибка");
+        return Err(format!("{message} ({status})"));
+    }
+    let signature = hash(text.trim());
+    let unchanged = RTDB_TREE_HASH.with(|slot| *slot.borrow() == Some(signature));
+    if unchanged {
+        return Ok(None);
+    }
+    let value: Value = if text.trim().is_empty() || text.trim() == "null" {
+        Value::Object(serde_json::Map::new())
+    } else {
+        serde_json::from_str(&text).map_err(|_| "Firebase вернул не JSON".to_string())?
+    };
+    RTDB_TREE_HASH.with(|slot| *slot.borrow_mut() = Some(signature));
+    Ok(Some(value))
+}
+
+fn rtdb_node<T: DeserializeOwned + Default>(
+    tree: &mut serde_json::Map<String, Value>,
+    key: &str,
+) -> Result<T, String> {
+    match tree.remove(key) {
+        None | Some(Value::Null) => Ok(T::default()),
+        Some(value) => serde_json::from_value(value)
+            .map_err(|error| format!("Разбор Firebase: {error}")),
+    }
+}
+
 async fn sync_rtdb(
     state: RwSignal<AppState>,
     me: &str,
@@ -619,206 +665,203 @@ async fn sync_rtdb(
     config: &Config,
 ) -> Result<(), String> {
     let base = config.database_url.trim_end_matches('/');
-    let urls = [
-        format!("{base}/palagram/users.json"),
-        format!("{base}/palagram/posts.json"),
-        format!("{base}/palagram/messages.json"),
-        format!("{base}/palagram/gifts.json"),
-        format!("{base}/palagram/gift_claims.json"),
-        format!("{base}/palagram/verifications.json"),
-        format!("{base}/palagram/accounts.json"),
-        format!("{base}/palagram/groups.json"),
-        format!("{base}/palagram/group_tags.json"),
-    ];
-    // Все узлы RTDB читаются параллельно — один RTT вместо девяти.
-    let reads = join_all(urls.iter().map(|url| get_rtdb::<Value>(url))).await;
-    let mut reads = reads.into_iter();
-    let users: HashMap<String, User> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    let posts: HashMap<String, Post> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    let messages: HashMap<String, HashMap<String, Msg>> =
-        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    let mut gifts: HashMap<String, Gift> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    for (id, gift) in gifts.iter_mut() {
-        if gift.id.is_empty() {
-            gift.id = id.clone();
+    // Один GET всего дерева вместо девяти параллельных запросов. Если дерево
+    // не изменилось с прошлого тика, разбор и обновление состояния пропускаются.
+    let mut final_me = me_signal
+        .get_untracked()
+        .filter(|nick| !nick.trim().is_empty())
+        .unwrap_or_else(|| me.to_string());
+    if let Some(tree_value) = fetch_rtdb_tree(base).await? {
+        let mut tree = match tree_value {
+            Value::Object(map) => map,
+            _ => serde_json::Map::new(),
+        };
+        let users: HashMap<String, User> = rtdb_node(&mut tree, "users")?;
+        let posts: HashMap<String, Post> = rtdb_node(&mut tree, "posts")?;
+        let messages: HashMap<String, HashMap<String, Msg>> = rtdb_node(&mut tree, "messages")?;
+        let mut gifts: HashMap<String, Gift> = rtdb_node(&mut tree, "gifts")?;
+        for (id, gift) in gifts.iter_mut() {
+            if gift.id.is_empty() {
+                gift.id = id.clone();
+            }
         }
-    }
-    let claims: HashMap<String, HashMap<String, GiftClaim>> =
-        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    let mut gift_claims: HashMap<String, Vec<GiftClaim>> = HashMap::new();
-    for (nick, list) in claims {
-        let mut items: Vec<GiftClaim> = list
-            .into_iter()
-            .map(|(id, mut claim)| {
-                if claim.key.trim().is_empty() {
-                    claim.key = id.clone();
-                }
-                if claim.id.is_empty() {
-                    claim.id = id;
-                }
-                claim
-            })
-            .collect();
-        items.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
-        gift_claims.insert(nick, items);
-    }
-    let mut verifications: HashMap<String, Verification> =
-        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    for (id, verification) in verifications.iter_mut() {
-        if verification.id.is_empty() {
-            verification.id = id.clone();
+        let claims: HashMap<String, HashMap<String, GiftClaim>> =
+            rtdb_node(&mut tree, "gift_claims")?;
+        let mut gift_claims: HashMap<String, Vec<GiftClaim>> = HashMap::new();
+        for (nick, list) in claims {
+            let mut items: Vec<GiftClaim> = list
+                .into_iter()
+                .map(|(id, mut claim)| {
+                    if claim.key.trim().is_empty() {
+                        claim.key = id.clone();
+                    }
+                    if claim.id.is_empty() {
+                        claim.id = id;
+                    }
+                    claim
+                })
+                .collect();
+            items.sort_by(|a, b| b.ts.partial_cmp(&a.ts).unwrap_or(std::cmp::Ordering::Equal));
+            gift_claims.insert(nick, items);
         }
-    }
-    let balances: HashMap<String, AccountMirror> =
-        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    let remote_groups: HashMap<String, Group> = rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    let remote_tags: HashMap<String, HashMap<String, String>> =
-        rtdb_or_default(reads.next().unwrap_or(Ok(None)))?;
-    let me_pid = state.with_untracked(|s| {
-        s.users
-            .get(me)
-            .map(|user| user.pid.clone())
-            .unwrap_or_default()
-    });
-    let my_mirror = balances.values().find(|mirror| {
-        (!me_pid.is_empty() && mirror.pid == me_pid) || mirror.nick.eq_ignore_ascii_case(me)
-    });
-    // Ник могли изменить в боте или админке — забираем его из зеркала.
-    let renamed = my_mirror
-        .map(|mirror| mirror.nick.trim().to_lowercase())
-        .filter(|nick| {
-            !nick.is_empty()
-                && nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && !nick.eq_ignore_ascii_case(me)
-        });
-    let final_me = renamed.clone().unwrap_or_else(|| me.to_string());
-    let me_blocked = my_mirror
-        .map(|mirror| mirror.blocked == Some(true))
-        .unwrap_or(false);
-    let my_gifts = gift_claims
-        .iter()
-        .find(|(nick, _)| nick.eq_ignore_ascii_case(&final_me))
-        .map(|(_, items)| items.clone())
-        .unwrap_or_else(|| {
-            gift_claims
-                .iter()
-                .find(|(nick, _)| nick.eq_ignore_ascii_case(me))
-                .map(|(_, items)| items.clone())
+        let mut verifications: HashMap<String, Verification> =
+            rtdb_node(&mut tree, "verifications")?;
+        for (id, verification) in verifications.iter_mut() {
+            if verification.id.is_empty() {
+                verification.id = id.clone();
+            }
+        }
+        let balances: HashMap<String, AccountMirror> = rtdb_node(&mut tree, "accounts")?;
+        let remote_groups: HashMap<String, Group> = rtdb_node(&mut tree, "groups")?;
+        let remote_tags: HashMap<String, HashMap<String, String>> =
+            rtdb_node(&mut tree, "group_tags")?;
+        let me_pid = state.with_untracked(|s| {
+            s.users
+                .get(me)
+                .map(|user| user.pid.clone())
                 .unwrap_or_default()
         });
+        let my_mirror = balances.values().find(|mirror| {
+            (!me_pid.is_empty() && mirror.pid == me_pid) || mirror.nick.eq_ignore_ascii_case(me)
+        });
+        // Ник могли изменить в боте или админке — забираем его из зеркала.
+        let renamed = my_mirror
+            .map(|mirror| mirror.nick.trim().to_lowercase())
+            .filter(|nick| {
+                !nick.is_empty()
+                    && nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                    && !nick.eq_ignore_ascii_case(me)
+            });
+        final_me = renamed.clone().unwrap_or_else(|| me.to_string());
+        let me_blocked = my_mirror
+            .map(|mirror| mirror.blocked == Some(true))
+            .unwrap_or(false);
+        let my_gifts = gift_claims
+            .iter()
+            .find(|(nick, _)| nick.eq_ignore_ascii_case(&final_me))
+            .map(|(_, items)| items.clone())
+            .unwrap_or_else(|| {
+                gift_claims
+                    .iter()
+                    .find(|(nick, _)| nick.eq_ignore_ascii_case(me))
+                    .map(|(_, items)| items.clone())
+                    .unwrap_or_default()
+            });
 
-    state.update(|s| {
-        if let Some(nick) = renamed.as_deref() {
-            s.rename_user(me, nick);
-        }
-        s.gifts = gifts;
-        s.my_gifts = my_gifts;
-        s.gift_claims = gift_claims;
-        s.verifications = verifications;
-        merge_users(s, &final_me, users.into_values().collect());
-        let mirrors: HashMap<String, AccountMirror> = balances
-            .into_values()
-            .filter_map(|mirror| {
-                let nick = mirror.nick.trim().to_lowercase();
-                (!nick.is_empty()).then_some((nick, mirror))
-            })
-            .collect();
-        for user in s.users.values_mut() {
-            if let Some(mirror) = mirrors.get(&user.n.to_lowercase()) {
-                user.bal = mirror.bal;
-                if !mirror.pid.is_empty() {
-                    user.pid = mirror.pid.clone();
+        state.update(|s| {
+            if let Some(nick) = renamed.as_deref() {
+                s.rename_user(me, nick);
+            }
+            s.gifts = gifts;
+            s.my_gifts = my_gifts;
+            s.gift_claims = gift_claims;
+            s.verifications = verifications;
+            merge_users(s, &final_me, users.into_values().collect());
+            let mirrors: HashMap<String, AccountMirror> = balances
+                .into_values()
+                .filter_map(|mirror| {
+                    let nick = mirror.nick.trim().to_lowercase();
+                    (!nick.is_empty()).then_some((nick, mirror))
+                })
+                .collect();
+            for user in s.users.values_mut() {
+                if let Some(mirror) = mirrors.get(&user.n.to_lowercase()) {
+                    user.bal = mirror.bal;
+                    if !mirror.pid.is_empty() {
+                        user.pid = mirror.pid.clone();
+                    }
+                    if !mirror.num.is_empty() {
+                        user.num = mirror.num.clone();
+                    }
+                    let owner = user.n.eq_ignore_ascii_case(crate::model::OWNER)
+                        || user.n.eq_ignore_ascii_case(crate::model::MAIN_OWNER);
+                    if mirror.deleted.unwrap_or(false) {
+                        user.del = true;
+                        user.dn = DELETED_NAME.into();
+                        user.ver = false;
+                        user.prem = false;
+                        user.rank = 0;
+                        user.vf.clear();
+                    } else {
+                        user.del = false;
+                        if let Some(name) = mirror
+                            .name
+                            .as_deref()
+                            .map(str::trim)
+                            .filter(|name| !name.is_empty())
+                        {
+                            user.dn = name.to_string();
+                        }
+                        user.vf = mirror.vf.clone().unwrap_or_default();
+                        if let Some(rank) = mirror.rank {
+                            if !owner {
+                                user.rank = rank;
+                            }
+                        }
+                        if let Some(verified) = mirror.verified {
+                            user.ver = verified || owner;
+                        }
+                        if let Some(premium) = mirror.premium {
+                            user.prem = premium || owner;
+                        }
+                    }
                 }
-                if !mirror.num.is_empty() {
-                    user.num = mirror.num.clone();
+            }
+            // Аккаунты, созданные через бота, тоже должны появляться в приложении.
+            for (nick, mirror) in &mirrors {
+                if mirror.deleted.unwrap_or(false) || mirror.blocked == Some(true) {
+                    continue;
                 }
-                let owner = user.n.eq_ignore_ascii_case(crate::model::OWNER)
-                    || user.n.eq_ignore_ascii_case(crate::model::MAIN_OWNER);
-                if mirror.deleted.unwrap_or(false) {
-                    user.del = true;
-                    user.dn = DELETED_NAME.into();
-                    user.ver = false;
-                    user.prem = false;
-                    user.rank = 0;
-                    user.vf.clear();
-                } else {
-                    user.del = false;
-                    if let Some(name) = mirror
+                if let std::collections::hash_map::Entry::Vacant(entry) = s.users.entry(nick.clone())
+                {
+                    let display = mirror
                         .name
                         .as_deref()
                         .map(str::trim)
                         .filter(|name| !name.is_empty())
-                    {
-                        user.dn = name.to_string();
-                    }
-                    user.vf = mirror.vf.clone().unwrap_or_default();
-                    if let Some(rank) = mirror.rank {
-                        if !owner {
-                            user.rank = rank;
-                        }
-                    }
-                    if let Some(verified) = mirror.verified {
-                        user.ver = verified || owner;
-                    }
-                    if let Some(premium) = mirror.premium {
-                        user.prem = premium || owner;
+                        .unwrap_or(nick.as_str())
+                        .to_string();
+                    entry.insert(User {
+                        n: nick.clone(),
+                        dn: display,
+                        num: mirror.num.clone(),
+                        pid: mirror.pid.clone(),
+                        bal: mirror.bal,
+                        rank: mirror.rank.unwrap_or(0),
+                        prem: mirror.premium.unwrap_or(false),
+                        ver: mirror.verified.unwrap_or(false),
+                        hue: crate::model::hue(nick),
+                        seen: js_sys::Date::now(),
+                        ..Default::default()
+                    });
+                }
+            }
+            merge_posts(s, posts.into_values().collect());
+            merge_remote_groups(s, &final_me, remote_groups, remote_tags);
+            s.ensure_official_chats(&final_me);
+            let mut flat = Vec::new();
+            for (hex_chat, list) in messages {
+                if let Some(chat) = unhex(&hex_chat) {
+                    for msg in list.into_values() {
+                        flat.push((chat.clone(), msg));
                     }
                 }
             }
-        }
-        // Аккаунты, созданные через бота, тоже должны появляться в приложении.
-        for (nick, mirror) in &mirrors {
-            if mirror.deleted.unwrap_or(false) || mirror.blocked == Some(true) {
-                continue;
-            }
-            if let std::collections::hash_map::Entry::Vacant(entry) = s.users.entry(nick.clone()) {
-                let display = mirror
-                    .name
-                    .as_deref()
-                    .map(str::trim)
-                    .filter(|name| !name.is_empty())
-                    .unwrap_or(nick.as_str())
-                    .to_string();
-                entry.insert(User {
-                    n: nick.clone(),
-                    dn: display,
-                    num: mirror.num.clone(),
-                    pid: mirror.pid.clone(),
-                    bal: mirror.bal,
-                    rank: mirror.rank.unwrap_or(0),
-                    prem: mirror.premium.unwrap_or(false),
-                    ver: mirror.verified.unwrap_or(false),
-                    hue: crate::model::hue(nick),
-                    seen: js_sys::Date::now(),
-                    ..Default::default()
-                });
-            }
-        }
-        merge_posts(s, posts.into_values().collect());
-        merge_remote_groups(s, &final_me, remote_groups, remote_tags);
-        s.ensure_official_chats(&final_me);
-        let mut flat = Vec::new();
-        for (hex_chat, list) in messages {
-            if let Some(chat) = unhex(&hex_chat) {
-                for msg in list.into_values() {
-                    flat.push((chat.clone(), msg));
-                }
-            }
-        }
-        merge_messages(s, flat);
-    });
+            merge_messages(s, flat);
+        });
 
-    if renamed.is_some() {
-        crate::storage::save_me(Some(&final_me));
-        me_signal.set(Some(final_me.clone()));
-    }
+        if renamed.is_some() {
+            crate::storage::save_me(Some(&final_me));
+            me_signal.set(Some(final_me.clone()));
+        }
 
-    if me_blocked {
-        // Блокировка из админки сразу завершает сессию в приложении.
-        crate::storage::save_me(None);
-        crate::storage::clear_profile();
-        me_signal.set(None);
-        return Ok(());
+        if me_blocked {
+            // Блокировка из админки сразу завершает сессию в приложении.
+            crate::storage::save_me(None);
+            crate::storage::clear_profile();
+            me_signal.set(None);
+            return Ok(());
+        }
     }
 
     let me = final_me.as_str();

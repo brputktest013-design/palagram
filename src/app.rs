@@ -1049,17 +1049,17 @@ fn gift_from_claim(claim: &GiftClaim) -> Gift {
 /// Палитры и мотивы фона в духе подарочных карточек Telegram.
 const GIFT_THEMES: [(&str, &str, &str, &str); 12] = [
     ("#5b21b6", "#be185d", "#fbbf24", "gft-dots"),
-    ("#0e7490", "#1d4ed8", "#22d3ee", "gft-grid"),
+    ("#0e7490", "#1d4ed8", "#22d3ee", "gft-lines"),
     ("#065f46", "#0f766e", "#a3e635", "gft-waves"),
     ("#9a3412", "#b91c1c", "#f59e0b", "gft-stripes"),
     ("#312e81", "#7e22ce", "#c084fc", "gft-spark"),
     ("#164e63", "#0f172a", "#38bdf8", "gft-dots"),
     ("#831843", "#be123c", "#fb7185", "gft-spark"),
-    ("#3f3f46", "#18181b", "#a1a1aa", "gft-grid"),
+    ("#3f3f46", "#18181b", "#a1a1aa", "gft-lines"),
     ("#713f12", "#a16207", "#facc15", "gft-waves"),
     ("#134e4a", "#0d9488", "#5eead4", "gft-dots"),
     ("#1e3a8a", "#2563eb", "#93c5fd", "gft-stripes"),
-    ("#4c1d95", "#2563eb", "#f472b6", "gft-grid"),
+    ("#4c1d95", "#2563eb", "#f472b6", "gft-lines"),
 ];
 
 fn gift_theme(id: &str) -> (&'static str, &'static str, &'static str, &'static str) {
@@ -1103,8 +1103,10 @@ fn gift_theme_style_for(id: &str, level: i64, seed: &str) -> String {
     let (c1, c2, c3, _) = gift_theme(id);
     let mut style = format!("--g1:{c1};--g2:{c2};--g3:{c3};");
     if gift_has_real_backdrop(id, level) {
-        if let Some(path) = crate::gift_bg::background_for_seed(id, seed) {
-            style.push_str(&format!("--gft-bg:url('./{path}');"));
+        if let Some(css) = crate::gift_bg::backdrop_css_for_seed(id, seed) {
+            style.push_str("--gft-bg:");
+            style.push_str(&css);
+            style.push(';');
         }
     }
     style
@@ -1117,7 +1119,7 @@ fn gift_theme_class(id: &str, level: i64) -> String {
 fn gift_theme_class_for(id: &str, level: i64, seed: &str) -> String {
     let (_, _, _, motif) = gift_theme(id);
     let real = if gift_has_real_backdrop(id, level)
-        && crate::gift_bg::background_for_seed(id, seed).is_some()
+        && crate::gift_bg::has_backdrop_for_seed(id, seed)
     {
         " gft-real"
     } else {
@@ -1419,6 +1421,146 @@ fn gift_claim_art(claim: &GiftClaim, class: &str) -> AnyView {
     };
     let seed = claim_backdrop_seed(claim);
     gift_static_art(&claim.id, &img, &claim.e, class, claim.un, &seed)
+}
+
+fn gift_static_img_src(id: &str, img: &str) -> String {
+    if img.trim().is_empty() {
+        gift_base_img(id).unwrap_or_default()
+    } else {
+        img.to_string()
+    }
+}
+
+fn gift_claim_static_img(claim: &GiftClaim) -> String {
+    let tg = if claim.tg.trim().is_empty() {
+        gift_short(&claim.id).unwrap_or("").to_string()
+    } else {
+        claim.tg.clone()
+    };
+    if !claim.m.trim().is_empty() {
+        let variant = gift_variant_img(&tg, &claim.m);
+        if !variant.trim().is_empty() {
+            return variant;
+        }
+    }
+    gift_static_img_src(&claim.id, &claim.img)
+}
+
+fn gift_card_backdrop(id: &str, level: i64, seed: &str) -> Option<(String, String)> {
+    if !gift_has_real_backdrop(id, level) {
+        return None;
+    }
+    Some((
+        gift_theme_class_for(id, level, seed),
+        gift_theme_style_for(id, level, seed),
+    ))
+}
+
+/// Карточка подарка из коллекции в стиле сетки Telegram: стикер, лента №N
+/// у улучшенных, без лишних подписей и кнопок.
+fn gift_claim_grid_card(
+    claim: &GiftClaim,
+    can_upgrade: bool,
+    onclick: impl Fn(web_sys::MouseEvent) + 'static,
+) -> AnyView {
+    let level = claim.un.max(0);
+    let seed = claim_backdrop_seed(claim);
+    let (card_class, style) = match gift_card_backdrop(&claim.id, level, &seed) {
+        Some((cls, style)) => (format!("gft-pcard {cls}"), style),
+        None => ("gft-pcard".to_string(), String::new()),
+    };
+    let upgraded = claim.up > 0 || claim.un > 0;
+    let ribbon = if upgraded {
+        let text = if claim.num > 0 {
+            format!("№{}", claim.num)
+        } else {
+            "улучшен".to_string()
+        };
+        view! { <span class="gft-pribbon"><span>{text}</span></span> }.into_any()
+    } else {
+        ().into_any()
+    };
+    let badge = if can_upgrade && !upgraded {
+        view! { <span class="gft-pbadge up">"Улучшить"</span> }.into_any()
+    } else {
+        ().into_any()
+    };
+    let title = if claim.n.trim().is_empty() {
+        "Подарок".to_string()
+    } else {
+        claim.n.clone()
+    };
+    let img = gift_claim_static_img(claim);
+    let emoji = if claim.e.trim().is_empty() {
+        "🎁".to_string()
+    } else {
+        claim.e.clone()
+    };
+    let sticker = if img.trim().is_empty() {
+        view! { <span>{emoji}</span> }.into_any()
+    } else {
+        view! { <img src=img loading="lazy" alt=""/> }.into_any()
+    };
+    view! {
+        <button
+            class=card_class
+            style=style
+            type="button"
+            title=title
+            on:click=onclick
+        >
+            {ribbon}
+            <div class="gft-psticker">{sticker}</div>
+            {badge}
+        </button>
+    }
+    .into_any()
+}
+
+fn gift_live_sticker(gift: &Gift) -> AnyView {
+    let fallback = gift_static_img_src(&gift.id, &gift.img);
+    let emoji = if gift.e.trim().is_empty() {
+        "🎁".to_string()
+    } else {
+        gift.e.clone()
+    };
+    if fallback.trim().is_empty() {
+        return view! {
+            <div class="gft-dart"><span class="gft-demoji">{emoji}</span></div>
+        }
+        .into_any();
+    }
+    let tgs = gift_model_url(&gift_base_tgs(&gift.id));
+    view! {
+        <div class="gft-dart">
+            <span class="gft-demoji">{emoji}</span>
+            <GiftTgs url=tgs fallback=fallback/>
+        </div>
+    }
+    .into_any()
+}
+
+fn gift_claim_live_sticker(claim: &GiftClaim) -> AnyView {
+    let fallback = gift_claim_static_img(claim);
+    let emoji = if claim.e.trim().is_empty() {
+        "🎁".to_string()
+    } else {
+        claim.e.clone()
+    };
+    if fallback.trim().is_empty() {
+        return view! {
+            <div class="gft-dart"><span class="gft-demoji">{emoji}</span></div>
+        }
+        .into_any();
+    }
+    let tgs = gift_model_url(&gift_claim_tgs(claim));
+    view! {
+        <div class="gft-dart">
+            <span class="gft-demoji">{emoji}</span>
+            <GiftTgs url=tgs fallback=fallback/>
+        </div>
+    }
+    .into_any()
 }
 
 fn gift_claim_icon_src(claim: &GiftClaim) -> String {
@@ -3211,12 +3353,12 @@ fn ProfileBody(me: String) -> impl IntoView {
                         </span>
                     </div>
                     {move || {
-                        let gifts: Vec<(GiftClaim, bool, String)> = ctx.state.with(|s| {
+                        let gifts: Vec<(GiftClaim, bool)> = ctx.state.with(|s| {
                             s.my_gifts
                                 .iter()
                                 .map(|claim| {
-                                    let (can_upgrade, status) = claim_status_label(s, claim);
-                                    (claim.clone(), can_upgrade, status)
+                                    let (can_upgrade, _) = claim_status_label(s, claim);
+                                    (claim.clone(), can_upgrade)
                                 })
                                 .collect()
                         });
@@ -3229,35 +3371,21 @@ fn ProfileBody(me: String) -> impl IntoView {
                             .into_any()
                         } else {
                             view! {
-                                <div class="gft-grid">
+                                <div class="gft-pgrid">
                                     {gifts
                                         .into_iter()
-                                        .map(|(gift, can_upgrade, status)| {
+                                        .map(|(gift, can_upgrade)| {
                                             let gid = gift.id.clone();
                                             let key = gift.key_or_id();
-                                            let title = if gift.n.trim().is_empty() {
-                                                "Подарок".to_string()
-                                            } else {
-                                                gift.n.clone()
-                                            };
-                                            view! {
-                                                <button
-                                                    class="gft-card on gft-card-btn"
-                                                    type="button"
-                                                    title="Открыть карточку подарка"
-                                                    on:click=move |_| {
-                                                        ctx.gift_focus
-                                                            .set(Some((gid.clone(), Some(key.clone()))));
-                                                        ctx.modal.set(Some(Modal::Gifts));
-                                                    }
-                                                >
-                                                    {gift_claim_art(&gift, "gft-art")}
-                                                    <b>{title}</b>
-                                                    <small class=if can_upgrade { "gft-up" } else { "" }>
-                                                        {status}
-                                                    </small>
-                                                </button>
-                                            }
+                                            gift_claim_grid_card(
+                                                &gift,
+                                                can_upgrade,
+                                                move |_| {
+                                                    ctx.gift_focus
+                                                        .set(Some((gid.clone(), Some(key.clone()))));
+                                                    ctx.modal.set(Some(Modal::Gifts));
+                                                },
+                                            )
                                         })
                                         .collect_view()}
                                 </div>
@@ -3272,7 +3400,7 @@ fn ProfileBody(me: String) -> impl IntoView {
                             ctx.modal.set(Some(Modal::Gifts));
                         }
                     >
-                        <i class="ri" style="--c:#ffd166">"🎁"</i>
+                        <i class="ri" style="--c:#ffd166">{icon("gift", 18, false)}</i>
                         <span>"Все подарки"<small>"Карточки, улучшение и маркет"</small></span>
                     </button>
                 </div>
@@ -3792,6 +3920,7 @@ fn gift_market_view(
     upgrade_error: RwSignal<String>,
 ) -> AnyView {
     let mine_empty = mine.is_empty();
+    let mine_count = mine.len();
     let mut owned_counts: HashMap<String, usize> = HashMap::new();
     for claim in &mine {
         *owned_counts.entry(claim.id.clone()).or_default() += 1;
@@ -3834,6 +3963,7 @@ fn gift_market_view(
     };
     view! {
         <div class="gft-market">
+            <ModalHead title="Подарки"/>
             <div class="gft-wallet">
                 <div class="gft-wallet-ic">{icon("spark", 19, true)}</div>
                 <div class="gft-wallet-info">
@@ -3845,11 +3975,7 @@ fn gift_market_view(
 
             <div class="gft-sec-row">
                 <div class="gft-sec">"Мои подарки"</div>
-                {if mine_empty {
-                    ().into_any()
-                } else {
-                    view! { <span class="gft-sec-note">"нажмите на подарок"</span> }.into_any()
-                }}
+                <span class="gft-sec-note">{format!("{mine_count} шт.")}</span>
             </div>
             {if mine_empty {
                 view! {
@@ -3860,46 +3986,23 @@ fn gift_market_view(
                 .into_any()
             } else {
                 view! {
-                    <div class="gft-grid">
+                    <div class="gft-pgrid">
                         {mine
                             .into_iter()
-                            .map(|gift| {
-                                let can_upgrade = upgradable_ids.contains(&gift.id)
-                                    && gift.up == 0
-                                    && gift.un == 0;
-                                let status = if can_upgrade {
-                                    "Улучшить".to_string()
-                                } else if gift.up > 0 || gift.un > 0 {
-                                    if gift.num > 0 {
-                                        format!("улучшен · №{}", gift.num)
-                                    } else {
-                                        "улучшен".to_string()
-                                    }
-                                } else {
-                                    "в коллекции".to_string()
-                                };
-                                let gid = gift.id.clone();
-                                let claim_key = gift.key_or_id();
-                                view! {
-                                    <button
-                                        class="gft-card on gft-card-btn"
-                                        type="button"
-                                        on:click=move |_| {
-                                            selected.set(Some(gid.clone()));
-                                            selected_claim.set(Some(claim_key.clone()));
-                                            confirm.set(false);
-                                            buy_error.set(String::new());
-                                            confirm_upgrade.set(false);
-                                            upgrade_error.set(String::new());
-                                        }
-                                    >
-                                        {gift_claim_art(&gift, "gft-art")}
-                                        <b>{gift.n.clone()}</b>
-                                        <small class=if can_upgrade { "gft-up" } else { "" }>
-                                            {status}
-                                        </small>
-                                    </button>
-                                }
+                            .map(|claim| {
+                                let can_upgrade = upgradable_ids.contains(&claim.id)
+                                    && claim.up == 0
+                                    && claim.un == 0;
+                                let gid = claim.id.clone();
+                                let key = claim.key_or_id();
+                                gift_claim_grid_card(&claim, can_upgrade, move |_| {
+                                    selected.set(Some(gid.clone()));
+                                    selected_claim.set(Some(key.clone()));
+                                    confirm.set(false);
+                                    buy_error.set(String::new());
+                                    confirm_upgrade.set(false);
+                                    upgrade_error.set(String::new());
+                                })
                             })
                             .collect_view()}
                     </div>
@@ -3957,36 +4060,62 @@ fn gift_market_view(
                                 let owned_count = owned_counts.get(&gift.id).copied().unwrap_or(0);
                                 let owned = owned_count > 0;
                                 let in_stock = gift.in_stock();
+                                let limited = gift.limited();
                                 let price = gift.price();
-                                let price_text = if price == 0 {
-                                    "Бесплатно".to_string()
+                                let ribbon = if !in_stock {
+                                    view! {
+                                        <span class="gft-pribbon sold">
+                                            <span>"продано"</span>
+                                        </span>
+                                    }
+                                    .into_any()
+                                } else if limited {
+                                    view! {
+                                        <span class="gft-pribbon">
+                                            <span>{format!("1 из {}", gift.q.max(0))}</span>
+                                        </span>
+                                    }
+                                    .into_any()
                                 } else {
-                                    grams_label(price)
+                                    ().into_any()
                                 };
-                                let can_upgrade = upgradable_ids.contains(&gift.id);
-                                let card_class = if owned {
-                                    "gft-mcard owned"
-                                } else if !in_stock {
+                                let own_mark = if owned {
+                                    let text = if owned_count > 1 {
+                                        format!("×{owned_count}")
+                                    } else {
+                                        "✓".to_string()
+                                    };
+                                    view! { <span class="gft-mown">{text}</span> }.into_any()
+                                } else {
+                                    ().into_any()
+                                };
+                                let img = gift_static_img_src(&gift.id, &gift.img);
+                                let emoji = if gift.e.trim().is_empty() {
+                                    "🎁".to_string()
+                                } else {
+                                    gift.e.clone()
+                                };
+                                let sticker = if img.trim().is_empty() {
+                                    view! { <span>{emoji}</span> }.into_any()
+                                } else {
+                                    view! { <img src=img loading="lazy" alt=""/> }.into_any()
+                                };
+                                let card_class = if !in_stock {
                                     "gft-mcard sold"
+                                } else if owned {
+                                    "gft-mcard owned"
                                 } else {
                                     "gft-mcard"
                                 };
-                                let action = if can_upgrade {
-                                    "Улучшить".to_string()
-                                } else if owned && !in_stock {
-                                    "Тираж закончился".to_string()
-                                } else if owned {
-                                    if price == 0 {
-                                        "Получить ещё".to_string()
-                                    } else {
-                                        "Купить ещё".to_string()
-                                    }
-                                } else if !in_stock {
-                                    "Тираж закончился".to_string()
-                                } else if price == 0 {
-                                    "Получить".to_string()
+                                let title = if gift.n.trim().is_empty() {
+                                    "Подарок".to_string()
                                 } else {
-                                    "Купить".to_string()
+                                    gift.n.clone()
+                                };
+                                let price_title = if price == 0 {
+                                    "Бесплатно".to_string()
+                                } else {
+                                    grams_label(price)
                                 };
                                 let gid = gift.id.clone();
                                 let upgrade_key = upgradable_keys.get(&gid).cloned();
@@ -3994,6 +4123,7 @@ fn gift_market_view(
                                     <button
                                         class=card_class
                                         type="button"
+                                        title=title
                                         on:click=move |_| {
                                             selected.set(Some(gid.clone()));
                                             selected_claim.set(upgrade_key.clone());
@@ -4003,27 +4133,21 @@ fn gift_market_view(
                                             upgrade_error.set(String::new());
                                         }
                                     >
-                                        <div class="gft-mart">
-                                            {gift_art(&gift.id, &gift.img, &gift.e, "gft-art")}
-                                        </div>
-                                        <b class="gft-mname">{gift.n.clone()}</b>
-                                        {if owned_count > 1 {
+                                        {ribbon}
+                                        {own_mark}
+                                        <div class="gft-msticker">{sticker}</div>
+                                        {if price == 0 {
+                                            view! { <span class="gft-price free">"Бесплатно"</span> }
+                                                .into_any()
+                                        } else {
                                             view! {
-                                                <span class="gft-mcount">
-                                                    {format!("×{owned_count}")}
+                                                <span class="gft-price" title=price_title>
+                                                    <i class="gft-coin"></i>
+                                                    {group_digits(price)}
                                                 </span>
                                             }
                                             .into_any()
-                                        } else {
-                                            ().into_any()
                                         }}
-                                        <span class="gft-price">
-                                            <i class="gft-coin"></i>
-                                            {price_text}
-                                        </span>
-                                        <span class=if can_upgrade { "gft-mbtn up" } else { "gft-mbtn" }>
-                                            {action}
-                                        </span>
                                     </button>
                                 }
                             })
@@ -4037,28 +4161,297 @@ fn gift_market_view(
     .into_any()
 }
 
-#[component]
-fn GiftActionsCard(gid: String, claim: GiftClaim) -> impl IntoView {
-    let ctx = expect_context::<Ctx>();
+fn gift_detail_view(
+    ctx: Ctx,
+    gift: Gift,
+    owned_claims: Vec<GiftClaim>,
+    selected_claim: RwSignal<Option<String>>,
+    owners: usize,
+    balance: u64,
+    variants: Vec<String>,
+    selected: RwSignal<Option<String>>,
+    confirm: RwSignal<bool>,
+    busy: RwSignal<bool>,
+    buy_error: RwSignal<String>,
+    confirm_upgrade: RwSignal<bool>,
+    busy_upgrade: RwSignal<bool>,
+    upgrade_error: RwSignal<String>,
+) -> AnyView {
+    let selected_key = selected_claim.get();
+    let owned_claim = owned_claims
+        .iter()
+        .find(|claim| {
+            selected_key
+                .as_deref()
+                .is_some_and(|key| claim.key_or_id() == key)
+        })
+        .cloned()
+        .or_else(|| owned_claims.first().cloned());
+    let owned = !owned_claims.is_empty();
+    let upgradable = owned_claim.as_ref().is_some_and(|claim| {
+        !variants.is_empty() && claim.up == 0 && claim.un == 0
+    });
+    let claim_key = owned_claim
+        .as_ref()
+        .map(|claim| claim.key_or_id())
+        .unwrap_or_default();
+    let limited = gift.limited();
+    let in_stock = gift.in_stock();
+    let price = gift.price();
+    let price_label = if price == 0 {
+        "Бесплатно".to_string()
+    } else {
+        grams_label(price)
+    };
+    let enough = balance >= price;
+    let shortfall = price.saturating_sub(balance);
+    let upgrade_price = gift.upgrade_price();
+    let upgrade_price_label = if upgrade_price == 0 {
+        "бесплатно".to_string()
+    } else {
+        grams_label(upgrade_price)
+    };
+    let enough_upgrade = balance >= upgrade_price;
+    let upgrade_shortfall = upgrade_price.saturating_sub(balance);
+    let level = owned_claim.as_ref().map(|claim| claim.un.max(0)).unwrap_or(0);
+    let upgraded = owned_claim
+        .as_ref()
+        .is_some_and(|claim| claim.up > 0 || claim.un > 0);
+    let claim_num = owned_claim.as_ref().map(|claim| claim.num).unwrap_or(0);
+    let stage_seed = owned_claim
+        .as_ref()
+        .map(claim_backdrop_seed)
+        .unwrap_or_else(|| format!("base:{}", gift.id));
+    let on_backdrop = gift_has_real_backdrop(&gift.id, level);
+    let header_class = if on_backdrop {
+        format!(
+            "gft-dhead {}",
+            gift_theme_class_for(&gift.id, level, &stage_seed)
+        )
+    } else {
+        "gft-dhead".to_string()
+    };
+    let header_style = if on_backdrop {
+        gift_theme_style_for(&gift.id, level, &stage_seed)
+    } else {
+        String::new()
+    };
+    let title = if !gift.n.trim().is_empty() {
+        gift.n.clone()
+    } else if let Some(claim) = owned_claim.as_ref().filter(|c| !c.n.trim().is_empty()) {
+        claim.n.clone()
+    } else {
+        "Подарок".to_string()
+    };
+    let subtitle = if claim_num > 0 {
+        view! {
+            <div class="gft-dsub">
+                {format!("№{}", group_digits(claim_num as u64))}
+            </div>
+        }
+        .into_any()
+    } else if upgraded {
+        view! { <div class="gft-dsub">"Улучшенный подарок"</div> }.into_any()
+    } else if price == 0 {
+        view! { <div class="gft-dsub price">"Бесплатно"</div> }.into_any()
+    } else {
+        view! {
+            <div class="gft-dsub price">
+                <i class="gft-coin"></i>
+                {grams_label(price)}
+            </div>
+        }
+        .into_any()
+    };
+    let sticker = match owned_claim.as_ref() {
+        Some(claim) => gift_claim_live_sticker(claim),
+        None => gift_live_sticker(&gift),
+    };
+    let owner_label = if owned {
+        "Вы".to_string()
+    } else {
+        "Не приобретён".to_string()
+    };
+    let model_label = match owned_claim.as_ref() {
+        Some(claim) if !claim.m.trim().is_empty() => gift_variant_pretty(&claim.m),
+        _ if variants.is_empty() => "—".to_string(),
+        _ => "Базовая".to_string(),
+    };
+    let backdrop_label = if on_backdrop {
+        upgrade_backdrop_label(&gift.id, &stage_seed)
+    } else {
+        "Стандартный".to_string()
+    };
+    let availability_label = if limited {
+        format!("{} из {}", gift.left_count(), gift.q.max(0))
+    } else {
+        "Без ограничений".to_string()
+    };
+    let gifted_by = owned_claim
+        .as_ref()
+        .map(|claim| claim.gf.trim().to_string())
+        .filter(|gf| !gf.is_empty());
+
+    let buy_action = if owned {
+        if price == 0 {
+            "Получить ещё бесплатно".to_string()
+        } else {
+            format!("Купить ещё за {price_label}")
+        }
+    } else if price == 0 {
+        "Получить бесплатно".to_string()
+    } else {
+        format!("Купить за {price_label}")
+    };
+    let buy_confirm_title = if owned {
+        "Подтвердить покупку ещё одной копии"
+    } else {
+        "Подтвердить покупку"
+    };
+    let buy_confirm_text = if price == 0 {
+        if owned {
+            format!("Получить ещё одну копию «{}» бесплатно?", gift.n)
+        } else {
+            format!("Получить «{}» бесплатно?", gift.n)
+        }
+    } else if owned {
+        format!(
+            "Купить ещё одну копию «{}» за {}? Сумма спишется с баланса.",
+            gift.n, price_label
+        )
+    } else {
+        format!(
+            "Купить «{}» за {}? Сумма спишется с баланса.",
+            gift.n, price_label
+        )
+    };
+
     let give_open = RwSignal::new(false);
     let target = RwSignal::new(String::new());
-    let busy = RwSignal::new(false);
-    let error = RwSignal::new(String::new());
-    let status_busy = RwSignal::new(false);
+    let busy_give = RwSignal::new(false);
+    let give_error = RwSignal::new(String::new());
+    let busy_status = RwSignal::new(false);
     let status_error = RwSignal::new(String::new());
-    let is_status = claim.ps;
-    let claim_key = claim.key_or_id();
+    let is_status = owned_claim.as_ref().is_some_and(|claim| claim.ps);
 
-    let gid_give = gid.clone();
-    let key_give = claim_key.clone();
-    let give_click = move |_| {
-        if busy.get_untracked() {
+    let back_click = move |_| {
+        selected.set(None);
+        selected_claim.set(None);
+        confirm.set(false);
+        buy_error.set(String::new());
+        confirm_upgrade.set(false);
+        upgrade_error.set(String::new());
+    };
+    let close_click = move |_| ctx.modal.set(None);
+
+    let copies_dots = if owned_claims.len() > 1 {
+        view! {
+            <div class="gft-cdots">
+                {owned_claims
+                    .iter()
+                    .enumerate()
+                    .map(|(index, claim)| {
+                        let key = claim.key_or_id();
+                        let active = owned_claim
+                            .as_ref()
+                            .is_some_and(|current| current.key_or_id() == key);
+                        let key_click = key.clone();
+                        view! {
+                            <button
+                                type="button"
+                                class=if active { "on" } else { "" }
+                                aria-label=format!("Экземпляр {}", index + 1)
+                                on:click=move |_| {
+                                    selected_claim.set(Some(key_click.clone()));
+                                    confirm.set(false);
+                                    buy_error.set(String::new());
+                                    confirm_upgrade.set(false);
+                                    upgrade_error.set(String::new());
+                                }
+                            ></button>
+                        }
+                    })
+                    .collect_view()}
+            </div>
+        }
+        .into_any()
+    } else {
+        ().into_any()
+    };
+
+    let gid_status = gift.id.clone();
+    let key_status = claim_key.clone();
+    let status_click = move |_| {
+        if busy_status.get_untracked() {
             return;
         }
         let Some((session, _)) = storage::load_profile() else {
             let message =
                 "Сессия истекла. Выйдите и войдите заново по коду из бота.".to_string();
-            error.set(message.clone());
+            status_error.set(message.clone());
+            show_toast(ctx, message);
+            return;
+        };
+        let on = !is_status;
+        let gid_live = gid_status.clone();
+        let key_live = key_status.clone();
+        busy_status.set(true);
+        status_error.set(String::new());
+        spawn_local(async move {
+            match api_call(
+                "gift_status",
+                json!({
+                    "session": session,
+                    "gift": gid_live.clone(),
+                    "key": key_live.clone(),
+                    "on": on
+                }),
+            )
+            .await
+            {
+                Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                    apply_gift_status(ctx, &gid_live, &key_live, on, &value);
+                    let activated = value
+                        .get("activated")
+                        .and_then(Value::as_bool)
+                        .unwrap_or(false);
+                    busy_status.set(false);
+                    show_toast(
+                        ctx,
+                        if on && activated {
+                            "Premium активирован, подарок установлен в статус"
+                        } else if on {
+                            "Подарок установлен в премиум-статус"
+                        } else {
+                            "Подарок убран из премиум-статуса"
+                        },
+                    );
+                }
+                Ok(value) => {
+                    busy_status.set(false);
+                    let message = gift_status_error_text(&value);
+                    status_error.set(message.clone());
+                    show_toast(ctx, message);
+                }
+                Err(message) => {
+                    busy_status.set(false);
+                    status_error.set(message.clone());
+                    show_toast(ctx, message);
+                }
+            }
+        });
+    };
+
+    let gid_give = gift.id.clone();
+    let key_give = claim_key.clone();
+    let give_click = move |_| {
+        if busy_give.get_untracked() {
+            return;
+        }
+        let Some((session, _)) = storage::load_profile() else {
+            let message =
+                "Сессия истекла. Выйдите и войдите заново по коду из бота.".to_string();
+            give_error.set(message.clone());
             show_toast(ctx, message);
             return;
         };
@@ -4068,18 +4461,18 @@ fn GiftActionsCard(gid: String, claim: GiftClaim) -> impl IntoView {
             .trim_start_matches('@')
             .to_lowercase();
         if to.is_empty() {
-            error.set("Укажите ник получателя".into());
+            give_error.set("Укажите ник получателя".into());
             return;
         }
         let me_live = ctx.me.get_untracked().unwrap_or_default();
         if to == me_live.to_lowercase() {
-            error.set("Нельзя подарить подарок самому себе".into());
+            give_error.set("Нельзя подарить подарок самому себе".into());
             return;
         }
         let gid_live = gid_give.clone();
         let key_live = key_give.clone();
-        busy.set(true);
-        error.set(String::new());
+        busy_give.set(true);
+        give_error.set(String::new());
         spawn_local(async move {
             match api_call(
                 "gift_give",
@@ -4108,82 +4501,19 @@ fn GiftActionsCard(gid: String, claim: GiftClaim) -> impl IntoView {
                         give_open.set(false);
                         target.set(String::new());
                     } else {
-                        error.set("Сервер не вернул данные подарка".into());
+                        give_error.set("Сервер не вернул данные подарка".into());
                     }
-                    busy.set(false);
+                    busy_give.set(false);
                 }
                 Ok(value) => {
-                    busy.set(false);
+                    busy_give.set(false);
                     let message = gift_give_error_text(&value);
-                    error.set(message.clone());
+                    give_error.set(message.clone());
                     show_toast(ctx, message);
                 }
                 Err(message) => {
-                    busy.set(false);
-                    error.set(message.clone());
-                    show_toast(ctx, message);
-                }
-            }
-        });
-    };
-
-    let gid_status = gid.clone();
-    let key_status = claim_key.clone();
-    let status_click = move |_| {
-        if status_busy.get_untracked() {
-            return;
-        }
-        let Some((session, _)) = storage::load_profile() else {
-            let message =
-                "Сессия истекла. Выйдите и войдите заново по коду из бота.".to_string();
-            status_error.set(message.clone());
-            show_toast(ctx, message);
-            return;
-        };
-        let on = !is_status;
-        let gid_live = gid_status.clone();
-        let key_live = key_status.clone();
-        status_busy.set(true);
-        status_error.set(String::new());
-        spawn_local(async move {
-            match api_call(
-                "gift_status",
-                json!({
-                    "session": session,
-                    "gift": gid_live.clone(),
-                    "key": key_live.clone(),
-                    "on": on
-                }),
-            )
-            .await
-            {
-                Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
-                    apply_gift_status(ctx, &gid_live, &key_live, on, &value);
-                    let activated = value
-                        .get("activated")
-                        .and_then(Value::as_bool)
-                        .unwrap_or(false);
-                    status_busy.set(false);
-                    show_toast(
-                        ctx,
-                        if on && activated {
-                            "Premium активирован, подарок установлен в статус"
-                        } else if on {
-                            "Подарок установлен в премиум-статус"
-                        } else {
-                            "Подарок убран из премиум-статуса"
-                        },
-                    );
-                }
-                Ok(value) => {
-                    status_busy.set(false);
-                    let message = gift_status_error_text(&value);
-                    status_error.set(message.clone());
-                    show_toast(ctx, message);
-                }
-                Err(message) => {
-                    status_busy.set(false);
-                    status_error.set(message.clone());
+                    busy_give.set(false);
+                    give_error.set(message.clone());
                     show_toast(ctx, message);
                 }
             }
@@ -4240,263 +4570,6 @@ fn GiftActionsCard(gid: String, claim: GiftClaim) -> impl IntoView {
         .into_any()
     };
 
-    view! {
-        <div class="gft-actcard">
-            <div class="gft-acttitle">"Коллекция"</div>
-            {if !claim.gf.trim().is_empty() {
-                view! {
-                    <div class="gft-gifted">
-                        "Подарок от @" {claim.gf.clone()}
-                    </div>
-                }
-                .into_any()
-            } else {
-                ().into_any()
-            }}
-            <div class="gft-actrow">
-                <button
-                    class="btn gft-btn-ghost"
-                    type="button"
-                    disabled=move || busy.get()
-                    on:click=move |_| {
-                        give_open.update(|v| *v = !*v);
-                        error.set(String::new());
-                    }
-                >
-                    "🎁 Подарить"
-                </button>
-                <button
-                    class="btn gft-btn-buy"
-                    type="button"
-                    disabled=move || status_busy.get()
-                    on:click=status_click
-                >
-                    {move || {
-                        if status_busy.get() {
-                            if is_status { "Убираю…".to_string() } else { "Устанавливаю…".to_string() }
-                        } else if is_status {
-                            "Убрать из премиум-статуса".to_string()
-                        } else {
-                            "★ В премиум-статус".to_string()
-                        }
-                    }}
-                </button>
-            </div>
-            {move || {
-                if give_open.get() {
-                    view! {
-                        <div class="gft-givebox">
-                            <input
-                                class="fld gft-giveinput"
-                                maxlength="34"
-                                placeholder="@ник получателя"
-                                autocomplete="off"
-                                prop:value=move || target.get()
-                                on:input=move |ev| target.set(event_target_value(&ev))
-                            />
-                            {suggestions}
-                            <button
-                                class="btn gft-btn-buy"
-                                type="button"
-                                disabled=move || busy.get()
-                                on:click=give_click.clone()
-                            >
-                                {move || if busy.get() { "Дарю…".to_string() } else { "Передать подарок".to_string() }}
-                            </button>
-                            <div class="gft-givehint">
-                                "Подарок перейдёт получателю. Улучшение и серийный номер сохранятся."
-                            </div>
-                        </div>
-                    }
-                    .into_any()
-                } else {
-                    ().into_any()
-                }
-            }}
-            {move || {
-                let message = error.get();
-                if message.is_empty() {
-                    ().into_any()
-                } else {
-                    view! { <div class="gft-error">{message}</div> }.into_any()
-                }
-            }}
-            {move || {
-                let message = status_error.get();
-                if message.is_empty() {
-                    ().into_any()
-                } else {
-                    view! { <div class="gft-error">{message}</div> }.into_any()
-                }
-            }}
-        </div>
-    }
-}
-
-fn gift_detail_view(
-    ctx: Ctx,
-    gift: Gift,
-    owned_claims: Vec<GiftClaim>,
-    selected_claim: RwSignal<Option<String>>,
-    owners: usize,
-    balance: u64,
-    variants: Vec<String>,
-    selected: RwSignal<Option<String>>,
-    confirm: RwSignal<bool>,
-    busy: RwSignal<bool>,
-    buy_error: RwSignal<String>,
-    confirm_upgrade: RwSignal<bool>,
-    busy_upgrade: RwSignal<bool>,
-    upgrade_error: RwSignal<String>,
-) -> AnyView {
-    let selected_key = selected_claim.get();
-    let owned_claim = owned_claims
-        .iter()
-        .find(|claim| {
-            selected_key
-                .as_deref()
-                .is_some_and(|key| claim.key_or_id() == key)
-        })
-        .cloned()
-        .or_else(|| owned_claims.first().cloned());
-    let owned_count = owned_claims.len();
-    let owned = !owned_claims.is_empty();
-    let upgradable = owned_claim
-        .as_ref()
-        .is_some_and(|claim| {
-            !variants.is_empty() && claim.up == 0 && claim.un == 0
-        });
-    let upgrade_gid = gift.id.clone();
-    let limited = gift.limited();
-    let in_stock = gift.in_stock();
-    let price = gift.price();
-    let price_label = if price == 0 {
-        "Бесплатно".to_string()
-    } else {
-        grams_label(price)
-    };
-    let enough = balance >= price;
-    let shortfall = price.saturating_sub(balance);
-    let stock_value = if limited {
-        gift.left_count().to_string()
-    } else {
-        "∞".to_string()
-    };
-    let stock_caption = if limited {
-        format!("из {}", gift.q.max(0))
-    } else {
-        "без тиража".to_string()
-    };
-    let upgrade_price = gift.upgrade_price();
-    let upgrade_price_label = if upgrade_price == 0 {
-        "бесплатно".to_string()
-    } else {
-        grams_label(upgrade_price)
-    };
-    let enough_upgrade = balance >= upgrade_price;
-    let upgrade_shortfall = upgrade_price.saturating_sub(balance);
-    let level = owned_claim.as_ref().map(|claim| claim.un.max(0)).unwrap_or(0);
-    let upgraded = owned_claim
-        .as_ref()
-        .is_some_and(|claim| claim.up > 0 || claim.un > 0);
-    let claim_num = owned_claim.as_ref().map(|claim| claim.num).unwrap_or(0);
-    let display_name = owned_claim
-        .as_ref()
-        .map(|claim| claim.n.trim().to_string())
-        .filter(|name| !name.is_empty())
-        .unwrap_or_else(|| gift.n.clone());
-    let buy_action = if owned {
-        if price == 0 {
-            "Получить ещё бесплатно".to_string()
-        } else {
-            format!("Купить ещё за {price_label}")
-        }
-    } else if price == 0 {
-        "Получить бесплатно".to_string()
-    } else {
-        format!("Купить за {price_label}")
-    };
-    let buy_confirm_title = if owned {
-        "Подтвердить покупку ещё одной копии"
-    } else {
-        "Подтвердить покупку"
-    };
-    let buy_confirm_text = if price == 0 {
-        if owned {
-            format!("Получить ещё одну копию «{}» бесплатно?", gift.n)
-        } else {
-            format!("Получить «{}» бесплатно?", gift.n)
-        }
-    } else if owned {
-        format!(
-            "Купить ещё одну копию «{}» за {}? Сумма спишется с баланса.",
-            gift.n, price_label
-        )
-    } else {
-        format!(
-            "Купить «{}» за {}? Сумма спишется с баланса.",
-            gift.n, price_label
-        )
-    };
-
-    let copies_selector = if owned_claims.len() > 1 {
-        let items = owned_claims
-            .iter()
-            .enumerate()
-            .map(|(index, claim)| {
-                let key = claim.key_or_id();
-                let active = owned_claim
-                    .as_ref()
-                    .is_some_and(|selected_claim| selected_claim.key_or_id() == key);
-                let label = if claim.up > 0 || claim.un > 0 {
-                    if claim.num > 0 {
-                        format!("Копия {} · №{}", index + 1, claim.num)
-                    } else {
-                        format!("Копия {} · улучшена", index + 1)
-                    }
-                } else {
-                    format!("Копия {} · базовая", index + 1)
-                };
-                let key_click = key.clone();
-                view! {
-                    <button
-                        class=if active { "chip on gft-copy" } else { "chip gft-copy" }
-                        type="button"
-                        on:click=move |_| {
-                            selected_claim.set(Some(key_click.clone()));
-                            confirm_upgrade.set(false);
-                            upgrade_error.set(String::new());
-                        }
-                    >
-                        {label}
-                    </button>
-                }
-            })
-            .collect_view();
-        view! {
-            <div class="gft-copies">
-                <div class="gft-copies-head">
-                    "Копии подарка"
-                    <small>{format!("{owned_count} шт.")}</small>
-                </div>
-                <div class="gft-copies-row">{items}</div>
-            </div>
-        }
-        .into_any()
-    } else {
-        ().into_any()
-    };
-
-    let art = gift_stage_art(&gift, owned_claim.as_ref());
-    let stage_seed = owned_claim
-        .as_ref()
-        .map(claim_backdrop_seed)
-        .unwrap_or_else(|| format!("base:{}", gift.id));
-    let stage_class = format!(
-        "gft-stage {}",
-        gift_theme_class_for(&gift.id, level, &stage_seed)
-    );
-    let stage_style = gift_theme_style_for(&gift.id, level, &stage_seed);
     let buy_gift = gift.clone();
     let buy_click = move |_| {
         if busy.get_untracked() {
@@ -4555,11 +4628,9 @@ fn gift_detail_view(
             }
         });
     };
-    let upgrade_gift = gift.clone();
-    let upgrade_key = owned_claim
-        .as_ref()
-        .map(|claim| claim.key_or_id())
-        .unwrap_or_default();
+
+    let upgrade_gid = gift.id.clone();
+    let upgrade_key = claim_key.clone();
     let spin_bg_seed = owned_claim
         .as_ref()
         .map(claim_backdrop_seed)
@@ -4590,7 +4661,7 @@ fn gift_detail_view(
             show_toast(ctx, message);
             return;
         };
-        let gid = upgrade_gift.id.clone();
+        let gid = upgrade_gid.clone();
         let claim_key = upgrade_key.clone();
         let spin_state = upgrade_spin.clone();
         let spin_live = upgrade_spin.clone();
@@ -4599,8 +4670,7 @@ fn gift_detail_view(
         busy_upgrade.set(true);
         upgrade_error.set(String::new());
         ctx.upgrade_skip.set(false);
-        ctx.upgrade
-            .set(Some(UpgradeAnim::Spinning(spin_state)));
+        ctx.upgrade.set(Some(UpgradeAnim::Spinning(spin_state)));
         spawn_local(async move {
             match api_call(
                 "gift_upgrade",
@@ -4682,198 +4752,161 @@ fn gift_detail_view(
             }
         });
     };
+
     view! {
         <div class="gft-detail">
-            <button
-                class="gft-back"
-                type="button"
-                on:click=move |_| {
-                    selected.set(None);
-                    selected_claim.set(None);
-                    confirm.set(false);
-                    buy_error.set(String::new());
-                    confirm_upgrade.set(false);
-                    upgrade_error.set(String::new());
-                }
-            >
-                {icon("back", 14, false)}
-                <span>"К подаркам"</span>
-            </button>
-            <div class=stage_class style=stage_style>
-                {art}
-            </div>
-            <h3>{display_name.clone()}</h3>
-            {if owned {
-                view! {
-                    <div class="gft-owned-line">
-                        {if upgraded {
-                            if claim_num > 0 {
-                                format!("В коллекции · улучшенная модель · №{claim_num}")
-                            } else {
-                                "В коллекции · улучшенная модель".to_string()
-                            }
-                        } else if owned_count > 1 {
-                            format!("В коллекции · {} · базовая", format!("{} копий", owned_count))
-                        } else {
-                            "В коллекции".to_string()
-                        }}
-                    </div>
-                }
-                .into_any()
-            } else {
-                ().into_any()
-            }}
-            {copies_selector}
-            {if is_catalog_tg_gift(&gift.id) {
-                view! {
-                    <div class="gft-serialhint">
-                        "Номер № общий для всех игроков: каждый улучшенный подарок получает следующий — №1, №2, №3…"
-                    </div>
-                }
-                .into_any()
-            } else {
-                ().into_any()
-            }}
-            <div class="gft-stats">
-                <div class="gft-stat">
-                    <b>
-                        {if price == 0 {
-                            "0".to_string()
-                        } else {
-                            group_digits(price)
-                        }}
-                    </b>
-                    <small>"цена, грамм"</small>
+            <div class=header_class style=header_style>
+                <div class="gft-dhead-top">
+                    <button
+                        class="gft-dicon"
+                        type="button"
+                        aria-label="К подаркам"
+                        on:click=back_click.clone()
+                    >
+                        {icon("back", 18, false)}
+                    </button>
+                    <button
+                        class="gft-dicon"
+                        type="button"
+                        aria-label="Закрыть"
+                        on:click=close_click.clone()
+                    >
+                        {icon("x", 18, false)}
+                    </button>
                 </div>
-                <div class="gft-stat">
-                    <b>{stock_value}</b>
-                    <small>{stock_caption}</small>
-                </div>
-                <div class="gft-stat">
-                    <b>{owners.to_string()}</b>
-                    <small>"в коллекциях"</small>
-                </div>
-            </div>
-            <div class="gft-buycard">
-                <div class="gft-buyrow">
-                    <span>"Ваш баланс"</span>
-                    <b>{grams_label(balance)}</b>
-                </div>
-                {if upgradable {
+                <div class="gft-dsticker">{sticker}</div>
+                <h2 class="gft-dtitle">{title.clone()}</h2>
+                {subtitle}
+                {copies_dots}
+                {if owned {
                     view! {
-                        <div class="gft-upgrade">
-                            <div class="gft-upgrade-head">
-                                <b>"Улучшение"</b>
-                                <span>"одноразово для выбранной копии"</span>
-                            </div>
-                            {move || {
-                                if !enough_upgrade {
-                                    view! {
-                                        <div class="gft-buyhint warn">
-                                            {format!(
-                                                "Не хватает {} — пополните баланс.",
-                                                grams_label(upgrade_shortfall)
-                                            )}
-                                        </div>
-                                        <button class="btn gft-btn-buy" type="button" disabled=true>
-                                            {format!("Улучшить за {upgrade_price_label}")}
-                                        </button>
-                                    }
-                                    .into_any()
-                                } else if confirm_upgrade.get() {
-                                    view! {
-                                        <div class="gft-confirm">
-                                            <b>"Подтвердить улучшение"</b>
-                                            <span>
-                                                {format!(
-                                                    "Улучшить «{}» за {}? Сумма спишется с баланса.",
-                                                    display_name, upgrade_price_label
-                                                )}
-                                            </span>
-                                            <div class="gft-actions">
-                                                <button
-                                                    class="btn gft-btn-ghost"
-                                                    type="button"
-                                                    disabled=move || busy_upgrade.get()
-                                                    on:click=move |_| confirm_upgrade.set(false)
-                                                >
-                                                    "Отмена"
-                                                </button>
-                                                <button
-                                                    class="btn gft-btn-buy"
-                                                    type="button"
-                                                    style="flex:1"
-                                                    disabled=move || busy_upgrade.get()
-                                                    on:click=upgrade_click.clone()
-                                                >
-                                                    {move || {
-                                                        if busy_upgrade.get() {
-                                                            "Улучшаю…".to_string()
-                                                        } else {
-                                                            "Улучшить".to_string()
-                                                        }
-                                                    }}
-                                                </button>
-                                            </div>
-                                        </div>
-                                    }
-                                    .into_any()
-                                } else {
-                                    view! {
-                                        <button
-                                            class="btn gft-btn-buy"
-                                            type="button"
-                                            on:click=move |_| {
-                                                confirm_upgrade.set(true);
-                                                upgrade_error.set(String::new());
+                        <div class="gft-tiles">
+                            <button
+                                class="gft-tile"
+                                type="button"
+                                on:click=move |_| {
+                                    give_open.update(|open| *open = !*open);
+                                    give_error.set(String::new());
+                                }
+                            >
+                                {icon("gift", 21, false)}
+                                <span>"Подарить"</span>
+                            </button>
+                            <button
+                                class="gft-tile"
+                                class:on=move || is_status
+                                type="button"
+                                disabled=move || busy_status.get()
+                                on:click=status_click.clone()
+                            >
+                                {icon("star", 21, is_status)}
+                                <span>
+                                    {move || {
+                                        if busy_status.get() {
+                                            if is_status {
+                                                "Убираю…".to_string()
+                                            } else {
+                                                "Ставлю…".to_string()
                                             }
-                                        >
-                                            {format!("Улучшить за {upgrade_price_label}")}
-                                        </button>
-                                        <div class="gft-buyhint">
-                                            "Улучшение одноразовое: выбранная копия получит одну из моделей Telegram и собственный фон. Повторно улучшить её нельзя."
-                                        </div>
-                                    }
-                                    .into_any()
-                                }
-                            }}
-                            {move || {
-                                let message = upgrade_error.get();
-                                if message.is_empty() {
-                                    ().into_any()
-                                } else {
-                                    view! { <div class="gft-error">{message}</div> }.into_any()
-                                }
-                            }}
+                                        } else if is_status {
+                                            "В статусе".to_string()
+                                        } else {
+                                            "В статус".to_string()
+                                        }
+                                    }}
+                                </span>
+                            </button>
                         </div>
                     }
                     .into_any()
                 } else {
                     ().into_any()
                 }}
-                <div class="gft-buy-extra">
-                    {move || {
-                        if !in_stock {
+            </div>
+            <div class="gft-dbody">
+                <div class="gft-info">
+                    <div class="gft-info-row">
+                        <span>"Владелец"</span>
+                        <b>{owner_label}</b>
+                    </div>
+                    <div class="gft-info-row">
+                        <span>"Модель"</span>
+                        <b>{model_label}</b>
+                    </div>
+                    <div class="gft-info-row">
+                        <span>"Фон"</span>
+                        <b>{backdrop_label}</b>
+                    </div>
+                    <div class="gft-info-row">
+                        <span>"Тираж"</span>
+                        <b>{availability_label}</b>
+                    </div>
+                    <div class="gft-info-row">
+                        <span>"В коллекциях"</span>
+                        <b>{owners.to_string()}</b>
+                    </div>
+                    {gifted_by
+                        .map(|gf| {
                             view! {
-                                <button class="btn gft-btn-buy" type="button" disabled=true>
-                                    "Тираж закончился"
-                                </button>
-                            }
-                            .into_any()
-                        } else if !enough {
-                            view! {
-                                <div class="gft-buyhint warn">
-                                    {format!(
-                                        "Не хватает {} — пополните баланс у администратора.",
-                                        grams_label(shortfall)
-                                    )}
+                                <div class="gft-info-row">
+                                    <span>"Подарок от"</span>
+                                    <b>{format!("@{gf}")}</b>
                                 </div>
-                                <button class="btn gft-btn-buy" type="button" disabled=true>
-                                    {buy_action.clone()}
-                                </button>
                             }
                             .into_any()
-                        } else if confirm.get() {
+                        })
+                        .unwrap_or_else(|| ().into_any())}
+                </div>
+                {move || {
+                    if give_open.get() {
+                        view! {
+                            <div class="gft-givebox">
+                                <input
+                                    class="fld gft-giveinput"
+                                    maxlength="34"
+                                    placeholder="@ник получателя"
+                                    autocomplete="off"
+                                    prop:value=move || target.get()
+                                    on:input=move |ev| target.set(event_target_value(&ev))
+                                />
+                                {suggestions}
+                                <button
+                                    class="btn gft-btn-buy"
+                                    type="button"
+                                    disabled=move || busy_give.get()
+                                    on:click=give_click.clone()
+                                >
+                                    {move || if busy_give.get() { "Дарю…".to_string() } else { "Передать подарок".to_string() }}
+                                </button>
+                                <div class="gft-givehint">
+                                    "Подарок перейдёт получателю. Улучшение и серийный номер сохранятся."
+                                </div>
+                            </div>
+                        }
+                        .into_any()
+                    } else {
+                        ().into_any()
+                    }
+                }}
+                {move || {
+                    let message = give_error.get();
+                    if message.is_empty() {
+                        ().into_any()
+                    } else {
+                        view! { <div class="gft-error">{message}</div> }.into_any()
+                    }
+                }}
+                {move || {
+                    let message = status_error.get();
+                    if message.is_empty() {
+                        ().into_any()
+                    } else {
+                        view! { <div class="gft-error">{message}</div> }.into_any()
+                    }
+                }}
+                <div class="gft-dfoot">
+                    {move || {
+                        if confirm.get() {
                             view! {
                                 <div class="gft-confirm">
                                     <b>{buy_confirm_title}</b>
@@ -4908,10 +4941,118 @@ fn gift_detail_view(
                                 </div>
                             }
                             .into_any()
+                        } else if confirm_upgrade.get() {
+                            view! {
+                                <div class="gft-confirm">
+                                    <b>"Подтвердить улучшение"</b>
+                                    <span>
+                                        {format!(
+                                            "Улучшить «{}» за {}? Сумма спишется с баланса.",
+                                            title, upgrade_price_label
+                                        )}
+                                    </span>
+                                    <div class="gft-actions">
+                                        <button
+                                            class="btn gft-btn-ghost"
+                                            type="button"
+                                            disabled=move || busy_upgrade.get()
+                                            on:click=move |_| confirm_upgrade.set(false)
+                                        >
+                                            "Отмена"
+                                        </button>
+                                        <button
+                                            class="btn gft-btn-buy"
+                                            type="button"
+                                            style="flex:1"
+                                            disabled=move || busy_upgrade.get()
+                                            on:click=upgrade_click.clone()
+                                        >
+                                            {move || {
+                                                if busy_upgrade.get() {
+                                                    "Улучшаю…".to_string()
+                                                } else {
+                                                    "Улучшить".to_string()
+                                                }
+                                            }}
+                                        </button>
+                                    </div>
+                                </div>
+                            }
+                            .into_any()
+                        } else if upgradable {
+                            view! {
+                                {if !enough_upgrade {
+                                    view! {
+                                        <div class="gft-note warn">
+                                            {format!(
+                                                "Не хватает {} — пополните баланс.",
+                                                grams_label(upgrade_shortfall)
+                                            )}
+                                        </div>
+                                    }
+                                    .into_any()
+                                } else {
+                                    ().into_any()
+                                }}
+                                <button
+                                    class="gft-primary"
+                                    type="button"
+                                    disabled=!enough_upgrade
+                                    on:click=move |_| {
+                                        confirm_upgrade.set(true);
+                                        upgrade_error.set(String::new());
+                                    }
+                                >
+                                    {format!("Улучшить за {upgrade_price_label}")}
+                                </button>
+                                {if in_stock {
+                                    view! {
+                                        <button
+                                            class="gft-secondary"
+                                            type="button"
+                                            on:click=move |_| {
+                                                confirm.set(true);
+                                                buy_error.set(String::new());
+                                            }
+                                        >
+                                            {if price == 0 {
+                                                "Получить ещё копию бесплатно".to_string()
+                                            } else {
+                                                format!("Купить ещё копию · {price_label}")
+                                            }}
+                                        </button>
+                                    }
+                                    .into_any()
+                                } else {
+                                    view! { <div class="gft-note">"Тираж закончился"</div> }
+                                        .into_any()
+                                }}
+                            }
+                            .into_any()
+                        } else if !in_stock {
+                            view! {
+                                <button class="gft-primary" type="button" disabled=true>
+                                    "Тираж закончился"
+                                </button>
+                            }
+                            .into_any()
+                        } else if !enough {
+                            view! {
+                                <div class="gft-note warn">
+                                    {format!(
+                                        "Не хватает {} — пополните баланс.",
+                                        grams_label(shortfall)
+                                    )}
+                                </div>
+                                <button class="gft-primary" type="button" disabled=true>
+                                    {buy_action.clone()}
+                                </button>
+                            }
+                            .into_any()
                         } else {
                             view! {
                                 <button
-                                    class="btn gft-btn-buy"
+                                    class="gft-primary"
                                     type="button"
                                     on:click=move |_| {
                                         confirm.set(true);
@@ -4920,36 +5061,28 @@ fn gift_detail_view(
                                 >
                                     {buy_action.clone()}
                                 </button>
-                                <div class="gft-buyhint">
-                                    {if owned {
-                                        "Можно покупать несколько копий одного подарка — каждая улучшается, дарится и ставится в статус отдельно.".to_string()
-                                    } else {
-                                        "После покупки подарок появится в профиле. Улучшать можно в карточке подарка.".to_string()
-                                    }}
-                                </div>
                             }
                             .into_any()
                         }
                     }}
+                    {move || {
+                        let message = upgrade_error.get();
+                        if message.is_empty() {
+                            ().into_any()
+                        } else {
+                            view! { <div class="gft-error">{message}</div> }.into_any()
+                        }
+                    }}
+                    {move || {
+                        let message = buy_error.get();
+                        if message.is_empty() {
+                            ().into_any()
+                        } else {
+                            view! { <div class="gft-error">{message}</div> }.into_any()
+                        }
+                    }}
                 </div>
-                {move || {
-                    let message = buy_error.get();
-                    if message.is_empty() {
-                        ().into_any()
-                    } else {
-                        view! { <div class="gft-error">{message}</div> }.into_any()
-                    }
-                }}
             </div>
-            {owned_claim
-                .clone()
-                .map(|claim| {
-                    view! {
-                        <GiftActionsCard gid=upgrade_gid.clone() claim=claim/>
-                    }
-                    .into_any()
-                })
-                .unwrap_or_else(|| ().into_any())}
         </div>
     }
     .into_any()
@@ -4971,7 +5104,6 @@ fn GiftsModal() -> impl IntoView {
     let upgrade_error = RwSignal::new(String::new());
     view! {
         <div class="mp gftmp">
-            <ModalHead title="Подарки"/>
             {move || {
                 let state = ctx.state.get();
                 let me = ctx.me.get().unwrap_or_default();

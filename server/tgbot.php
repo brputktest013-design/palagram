@@ -490,6 +490,36 @@ function fb_update(array $updates): bool {
   return $raw !== false && $code >= 200 && $code < 300;
 }
 
+/**
+ * Кэш каталога подарков (gifts/*) для покупки без лишнего GET к RTDB.
+ * Файл обновляется после покупок с тиражом и сбрасывается из админки
+ * (admin_cache_clear) при любом изменении gifts/*. TTL ограничивает
+ * устаревание, если сброс не дошёл.
+ */
+function gift_catalog_cache_get(bool $allowFetch = true): ?array {
+  global $DATABASE;
+  $cache = rd('cache_gifts', null);
+  $fresh = is_array($cache)
+    && isset($cache['gifts']) && is_array($cache['gifts'])
+    && (time() - (int)($cache['at'] ?? 0)) <= 300;
+  if ($fresh || !$allowFetch) return $fresh ? $cache : null;
+  if ($DATABASE === '') return null;
+  [$ok, $all] = fb_request('GET', 'gifts');
+  if (!$ok) return null;
+  $cache = ['at' => time(), 'gifts' => is_array($all) ? $all : []];
+  wr('cache_gifts', $cache);
+  return $cache;
+}
+
+function gift_catalog_cache_store(array $cache): void {
+  wr('cache_gifts', $cache);
+}
+
+function gift_catalog_cache_clear(): void {
+  global $DIR;
+  @unlink($DIR . '/cache_gifts.php');
+}
+
 /** Максимальный уже выданный номер подарка по всем коллекциям. -1 — ошибка чтения. */
 function max_collectible_number(string $gid): int {
   [$ok, $claims] = fb_request('GET', 'gift_claims');
@@ -2185,12 +2215,23 @@ if ($a === 'gift_buy') {
   if ($nick === '') { unlock($h); fail('auth'); }
 
   $giftPath = 'gifts/' . $gid;
-  $claimsPath = 'gift_claims/' . $nick;
-  // Подарок и коллекция читаются параллельно — один RTT вместо двух.
-  $reads = fb_get_many([$giftPath, $claimsPath]);
-  [$giftOk, $gift] = $reads[$giftPath];
-  if (!$giftOk) { unlock($h); fail('buy'); }
-  if (!is_array($gift)) { unlock($h); fail('gift'); }
+  // Быстрый путь: каталог уже в локальном кэше — только один атомарный PATCH
+  // в RTDB (без предварительных GET подарка и коллекции).
+  $cache = gift_catalog_cache_get(true);
+  $cachedInCatalog = is_array($cache)
+    && isset($cache['gifts'][$gid])
+    && is_array($cache['gifts'][$gid]);
+  if ($cachedInCatalog) {
+    $gift = $cache['gifts'][$gid];
+  } else {
+    [$giftOk, $gift] = fb_request('GET', $giftPath);
+    if (!$giftOk) { unlock($h); fail('buy'); }
+    if (!is_array($gift)) { unlock($h); fail('gift'); }
+    if (is_array($cache)) {
+      $cache['gifts'][$gid] = $gift;
+      gift_catalog_cache_store($cache);
+    }
+  }
   if (empty($gift['live'])) { unlock($h); fail('not_live'); }
   $price = max(0, (int)($gift['p'] ?? 0));
   $q = max(0, (int)($gift['q'] ?? 0));
@@ -2204,12 +2245,9 @@ if ($a === 'gift_buy') {
     fail('no_money', ['balance' => $balance, 'price' => $price]);
   }
 
-  [$claimsOk, $ownedClaims] = $reads[$claimsPath];
-  if (!$claimsOk) { unlock($h); fail('buy'); }
-  if (!is_array($ownedClaims)) $ownedClaims = [];
-  // Один и тот же подарок можно покупать несколько раз: каждая копия
-  // получает собственный ключ и далее улучшается/дарится отдельно.
-  $claimKey = gift_new_claim_key($ownedClaims, $gid);
+  // Уникальный ключ копии сразу — без чтения gift_claims/<ник>.
+  // Каждая покупка получает отдельную запись и улучшается/дарится независимо.
+  $claimKey = $gid . '~' . bin2hex(random_bytes(5));
   $claimPath = 'gift_claims/' . $nick . '/' . $claimKey;
 
   $isTg = ((string)($gift['cat'] ?? '') === 'tg' && !empty($gift['tg']));
@@ -2220,8 +2258,9 @@ if ($a === 'gift_buy') {
     'n' => (string)($gift['n'] ?? $gid),
     'img' => (string)($gift['img'] ?? ''),
     'ts' => (int)round(microtime(true) * 1000),
-    // Фон не привязан к модели: отдельный случайный seed для backdrop Telegram.
-    'bg' => (string)random_int(100000, 999999),
+    // Фон не привязан к модели: v2-seed выбирает цвет из 80 официальных
+    // фонов и паттерн подарка; для Scared Cat/кастомов — 189 реальных SVG.
+    'bg' => $isTg ? ('v2:' . random_int(0, 999999999)) : (string)random_int(100000, 999999),
   ];
   if ($isTg) {
     $tg = (string)$gift['tg'];
@@ -2246,6 +2285,14 @@ if ($a === 'gift_buy') {
   $mirror = fb_account_payload($updated);
   if ($mirror) $updates['accounts/' . (string)$mirror['pid']] = $mirror;
   if (!fb_update($updates)) { unlock($h); fail('buy'); }
+
+  if ($limited && is_array($cache)) {
+    if (!isset($cache['gifts'][$gid]) || !is_array($cache['gifts'][$gid])) {
+      $cache['gifts'][$gid] = $gift;
+    }
+    $cache['gifts'][$gid]['left'] = $newLeft;
+    gift_catalog_cache_store($cache);
+  }
 
   $all[$num] = $updated;
   save_accounts($all);
@@ -2350,7 +2397,9 @@ if ($a === 'gift_upgrade') {
   // Фон не зависит от модели и сохраняется при улучшении. Seed выдаём
   // только старым записям, у которых поля bg ещё нет.
   if (!isset($updatedClaim['bg']) || trim((string)$updatedClaim['bg']) === '') {
-    $updatedClaim['bg'] = (string)random_int(100000, 999999);
+    $updatedClaim['bg'] = $tg !== ''
+      ? ('v2:' . random_int(0, 999999999))
+      : (string)random_int(100000, 999999);
   }
   $updatedClaim['n'] = (string)($gift['n'] ?? ($existing['n'] ?? $gid))
     . ' · ' . tg_pretty_variant($variant);
@@ -2692,6 +2741,14 @@ if ($a === 'admin_password') {
   if (!$found) fail('not_found');
   save_admins($list);
   ev('admin', '', 'сменён пароль админа: ' . $name);
+  out(['ok' => true]);
+}
+
+if ($a === 'admin_cache_clear') {
+  require_admin();
+  $h = lock();
+  gift_catalog_cache_clear();
+  unlock($h);
   out(['ok' => true]);
 }
 
