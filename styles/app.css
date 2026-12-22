@@ -2789,11 +2789,6 @@ button.rp span {
     place-items: center;
 }
 
-.gft-demoji {
-    font-size: 64px;
-    line-height: 1;
-}
-
 .gft-dart > .gft-fallback {
     position: absolute;
     inset: 0;

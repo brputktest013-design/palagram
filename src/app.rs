@@ -1352,7 +1352,7 @@ fn gift_art(id: &str, img: &str, emoji: &str, class: &str) -> AnyView {
 fn gift_static_art(
     id: &str,
     img: &str,
-    emoji: &str,
+    _emoji: &str,
     class: &str,
     level: i64,
     seed: &str,
@@ -1360,12 +1360,7 @@ fn gift_static_art(
     let theme_class = format!("{class} {}", gift_theme_class_for(id, level, seed));
     let style = gift_theme_style_for(id, level, seed);
     if img.trim().is_empty() {
-        let emoji = if emoji.trim().is_empty() {
-            "🎁".to_string()
-        } else {
-            emoji.to_string()
-        };
-        view! { <div class=theme_class style=style><span>{emoji}</span></div> }.into_any()
+        view! { <div class=theme_class style=style>{icon("gift", 40, false)}</div> }.into_any()
     } else {
         view! {
             <div class=theme_class style=style>
@@ -1501,13 +1496,8 @@ fn gift_claim_grid_card(
         claim.n.clone()
     };
     let img = gift_claim_static_img(claim);
-    let emoji = if claim.e.trim().is_empty() {
-        "🎁".to_string()
-    } else {
-        claim.e.clone()
-    };
     let sticker = if img.trim().is_empty() {
-        view! { <span>{emoji}</span> }.into_any()
+        view! { icon("gift", 36, false) }.into_any()
     } else {
         view! { <img src=img loading="lazy" alt=""/> }.into_any()
     };
@@ -1529,21 +1519,15 @@ fn gift_claim_grid_card(
 
 fn gift_live_sticker(gift: &Gift) -> AnyView {
     let fallback = gift_static_img_src(&gift.id, &gift.img);
-    let emoji = if gift.e.trim().is_empty() {
-        "🎁".to_string()
-    } else {
-        gift.e.clone()
-    };
     if fallback.trim().is_empty() {
         return view! {
-            <div class="gft-dart"><span class="gft-demoji">{emoji}</span></div>
+            <div class="gft-dart">{icon("gift", 64, false)}</div>
         }
         .into_any();
     }
     let tgs = gift_model_url(&gift_base_tgs(&gift.id));
     view! {
         <div class="gft-dart">
-            <span class="gft-demoji">{emoji}</span>
             <GiftTgs url=tgs fallback=fallback/>
         </div>
     }
@@ -1552,21 +1536,15 @@ fn gift_live_sticker(gift: &Gift) -> AnyView {
 
 fn gift_claim_live_sticker(claim: &GiftClaim) -> AnyView {
     let fallback = gift_claim_static_img(claim);
-    let emoji = if claim.e.trim().is_empty() {
-        "🎁".to_string()
-    } else {
-        claim.e.clone()
-    };
     if fallback.trim().is_empty() {
         return view! {
-            <div class="gft-dart"><span class="gft-demoji">{emoji}</span></div>
+            <div class="gft-dart">{icon("gift", 64, false)}</div>
         }
         .into_any();
     }
     let tgs = gift_model_url(&gift_claim_tgs(claim));
     view! {
         <div class="gft-dart">
-            <span class="gft-demoji">{emoji}</span>
             <GiftTgs url=tgs fallback=fallback/>
         </div>
     }
@@ -1602,12 +1580,8 @@ fn premium_badge_view(claim: Option<&GiftClaim>) -> AnyView {
                 format!("Premium · {}", claim.n)
             };
             if img.trim().is_empty() {
-                let emoji = if claim.e.trim().is_empty() {
-                    "🎁".to_string()
-                } else {
-                    claim.e.clone()
-                };
-                view! { <span class="pbadge pbg" title=title>{emoji}</span> }.into_any()
+                view! { <span class="pbadge pbg" title=title>{icon("gift", 13, false)}</span> }
+                    .into_any()
             } else {
                 view! {
                     <span class="pbadge pbg" title=title>
@@ -4100,13 +4074,8 @@ fn gift_market_view(
                                     ().into_any()
                                 };
                                 let img = gift_static_img_src(&gift.id, &gift.img);
-                                let emoji = if gift.e.trim().is_empty() {
-                                    "🎁".to_string()
-                                } else {
-                                    gift.e.clone()
-                                };
                                 let sticker = if img.trim().is_empty() {
-                                    view! { <span>{emoji}</span> }.into_any()
+                                    view! { icon("gift", 34, false) }.into_any()
                                 } else {
                                     view! { <img src=img loading="lazy" alt=""/> }.into_any()
                                 };
