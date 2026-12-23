@@ -478,6 +478,18 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         .to_string();
     let owner = nick.eq_ignore_ascii_case(OWNER);
     let nicks = crate::model::normalize_nicks(&nick, &extra_nicks);
+    let banner = account
+        .get("banner")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    let banner_type = account
+        .get("banner_type")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .trim()
+        .to_string();
     let secret = format!("bot:{num}");
 
     ctx.state.update(|s| {
@@ -513,6 +525,16 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         user.prem = !deleted && (premium || owner);
         user.vf = if deleted { Vec::new() } else { vf.clone() };
         user.nicks = nicks.clone();
+        user.banner = if deleted {
+            String::new()
+        } else {
+            banner.clone()
+        };
+        user.banner_type = if deleted {
+            String::new()
+        } else {
+            banner_type.clone()
+        };
         user.bal = balance;
         if !pid.is_empty() {
             user.pid = pid.clone();
@@ -573,7 +595,149 @@ fn profile_error_text(value: &Value) -> String {
         "auth" => "Сессия истекла. Выйдите и войдите заново.".into(),
         "blocked" => "Аккаунт заблокирован.".into(),
         "deleted" => "Аккаунт удалён.".into(),
+        "upload_type" => "Поддерживаются фото JPG/PNG/WebP и видео MP4/WebM.".into(),
+        "upload_size" => "Файл слишком большой: фото до 2 МБ, видео до 4 МБ.".into(),
+        "upload_write" => "Не удалось сохранить баннер на сервере.".into(),
         _ => "Не удалось сохранить профиль.".into(),
+    }
+}
+
+fn install_profile_banner(
+    ctx: Ctx,
+    file: web_sys::File,
+    is_video: bool,
+    banner: RwSignal<String>,
+    banner_type: RwSignal<String>,
+    busy: RwSignal<bool>,
+    error: RwSignal<String>,
+) {
+    if busy.get_untracked() {
+        return;
+    }
+    let Some((session, _)) = storage::load_profile() else {
+        error.set("Чтобы менять баннер, войдите заново по коду из бота.".into());
+        return;
+    };
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    busy.set(true);
+    error.set(String::new());
+    spawn_local(async move {
+        let prepared = if is_video {
+            crate::media::prepare_banner_video(&file).await
+        } else {
+            crate::media::prepare_banner_photo(&file).await
+        };
+        let data = match prepared {
+            Ok(data) => data,
+            Err(message) => {
+                busy.set(false);
+                error.set(message);
+                return;
+            }
+        };
+        match api_call("profile_banner", json!({ "session": session, "data": data })).await {
+            Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                let new_banner = value
+                    .get("banner")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                let new_type = value
+                    .get("banner_type")
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_string();
+                banner.set(new_banner.clone());
+                banner_type.set(new_type.clone());
+                ctx.state.update(|s| {
+                    if let Some(user) = s.users.get_mut(&me) {
+                        user.banner = new_banner;
+                        user.banner_type = new_type;
+                    }
+                });
+                busy.set(false);
+                show_toast(ctx, "Баннер установлен");
+            }
+            Ok(value) => {
+                busy.set(false);
+                error.set(profile_error_text(&value));
+            }
+            Err(message) => {
+                busy.set(false);
+                error.set(message);
+            }
+        }
+    });
+}
+
+fn remove_profile_banner(
+    ctx: Ctx,
+    banner: RwSignal<String>,
+    banner_type: RwSignal<String>,
+    busy: RwSignal<bool>,
+    error: RwSignal<String>,
+) {
+    if busy.get_untracked() {
+        return;
+    }
+    let Some((session, _)) = storage::load_profile() else {
+        error.set("Чтобы менять баннер, войдите заново по коду из бота.".into());
+        return;
+    };
+    let Some(me) = ctx.me.get_untracked() else {
+        return;
+    };
+    busy.set(true);
+    error.set(String::new());
+    spawn_local(async move {
+        match api_call(
+            "profile_banner",
+            json!({ "session": session, "remove": true }),
+        )
+        .await
+        {
+            Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                banner.set(String::new());
+                banner_type.set(String::new());
+                ctx.state.update(|s| {
+                    if let Some(user) = s.users.get_mut(&me) {
+                        user.banner.clear();
+                        user.banner_type.clear();
+                    }
+                });
+                busy.set(false);
+                show_toast(ctx, "Баннер удалён");
+            }
+            Ok(value) => {
+                busy.set(false);
+                error.set(profile_error_text(&value));
+            }
+            Err(message) => {
+                busy.set(false);
+                error.set(message);
+            }
+        }
+    });
+}
+
+fn cover_media_view(banner: String, banner_type: String) -> AnyView {
+    if banner_type == "video" {
+        view! {
+            <video
+                class="cov-media"
+                src=banner
+                autoplay=true
+                loop=true
+                muted=true
+                playsinline=true
+                preload="metadata"
+            ></video>
+        }
+        .into_any()
+    } else {
+        view! { <img class="cov-media" src=banner alt=""/> }.into_any()
     }
 }
 
@@ -1961,6 +2125,18 @@ pub fn app_root() -> impl IntoView {
                         })
                         .unwrap_or_default();
                     let nicks = crate::model::normalize_nicks(&nick, &extra_nicks);
+                    let banner = account
+                        .get("banner")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
+                    let banner_type = account
+                        .get("banner_type")
+                        .and_then(Value::as_str)
+                        .unwrap_or("")
+                        .trim()
+                        .to_string();
                     state.update(|s| {
                         if let Some(price) = premium_price {
                             s.premium_price = price;
@@ -1970,6 +2146,8 @@ pub fn app_root() -> impl IntoView {
                         if let Some(user) = s.users.get_mut(&nick) {
                             user.bal = bal;
                             user.nicks = nicks.clone();
+                            user.banner = banner.clone();
+                            user.banner_type = banner_type.clone();
                             if !pid.is_empty() {
                                 user.pid = pid;
                             }
@@ -1980,6 +2158,8 @@ pub fn app_root() -> impl IntoView {
                                 user.ver = false;
                                 user.prem = false;
                                 user.vf.clear();
+                                user.banner.clear();
+                                user.banner_type.clear();
                             } else {
                                 user.vf = vf;
                                 user.prem = premium || owner;
@@ -2049,6 +2229,18 @@ pub fn app_root() -> impl IntoView {
                             })
                             .unwrap_or_default();
                         let nicks = crate::model::normalize_nicks(&nick, &extra_nicks);
+                        let banner = item
+                            .get("banner")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
+                        let banner_type = item
+                            .get("banner_type")
+                            .and_then(Value::as_str)
+                            .unwrap_or("")
+                            .trim()
+                            .to_string();
                         let user = s.users.entry(nick.clone()).or_insert_with(|| User {
                             n: nick.clone(),
                             dn: if name.is_empty() {
@@ -2072,6 +2264,8 @@ pub fn app_root() -> impl IntoView {
                             user.pid = pid.clone();
                         }
                         user.nicks = nicks;
+                        user.banner = banner;
+                        user.banner_type = banner_type;
                         user.rank = user.rank.max(rank);
                         user.prem = user.prem || prem;
                         user.ver = user.ver || ver;
@@ -3373,7 +3567,12 @@ fn ProfileBody(me: String) -> impl IntoView {
         .with(|s| s.premium_gift_for(&me, &user.n));
     let (cover_style, cover_gift) =
         gift_cover_style(status_gift.as_ref(), user.hue, user.prem && !user.del);
-    let cover_class = if cover_gift {
+    let banner = user.banner.trim().to_string();
+    let banner_type = user.banner_type.trim().to_string();
+    let show_banner = !user.del && !banner.is_empty();
+    let cover_class = if show_banner {
+        "cov custom"
+    } else if cover_gift {
         "cov pm cov-gift"
     } else if user.prem {
         "cov pm"
@@ -3384,10 +3583,19 @@ fn ProfileBody(me: String) -> impl IntoView {
     view! {
         <div class="profile">
             <div class=cover_class style=cover_style>
-                <i class="orb o1"></i>
-                <i class="orb o2"></i>
-                <i class="orb o3"></i>
-                <i class="stars"></i>
+                {if show_banner {
+                    cover_media_view(banner.clone(), banner_type.clone())
+                } else {
+                    view! {
+                        <>
+                            <i class="orb o1"></i>
+                            <i class="orb o2"></i>
+                            <i class="orb o3"></i>
+                            <i class="stars"></i>
+                        </>
+                    }
+                    .into_any()
+                }}
                 <i class="fade"></i>
                 <button
                     class="ib"
@@ -5730,10 +5938,45 @@ fn EditProfileModal() -> impl IntoView {
     let hue_value = RwSignal::new(user.hue);
     let error = RwSignal::new(String::new());
     let busy = RwSignal::new(false);
+    let banner_url = RwSignal::new(user.banner.clone());
+    let banner_type = RwSignal::new(user.banner_type.clone());
+    let banner_busy = RwSignal::new(false);
+    let banner_error = RwSignal::new(String::new());
+    let banner_photo_input = NodeRef::<leptos::html::Input>::new();
+    let banner_video_input = NodeRef::<leptos::html::Input>::new();
     let start_nick = me.clone();
 
+    let on_banner_photo = move |_ev: web_sys::Event| {
+        let files = chat_common::files_from_input(banner_photo_input);
+        if let Some(file) = files.into_iter().next() {
+            install_profile_banner(
+                ctx,
+                file,
+                false,
+                banner_url,
+                banner_type,
+                banner_busy,
+                banner_error,
+            );
+        }
+    };
+    let on_banner_video = move |_ev: web_sys::Event| {
+        let files = chat_common::files_from_input(banner_video_input);
+        if let Some(file) = files.into_iter().next() {
+            install_profile_banner(
+                ctx,
+                file,
+                true,
+                banner_url,
+                banner_type,
+                banner_busy,
+                banner_error,
+            );
+        }
+    };
+
     let save = move || {
-        if busy.get_untracked() {
+        if busy.get_untracked() || banner_busy.get_untracked() {
             return;
         }
         let name_value = name.get().trim().to_string();
@@ -5858,6 +6101,110 @@ fn EditProfileModal() -> impl IntoView {
                 prop:value=move || bio.get()
                 on:input=move |ev| bio.set(event_target_value(&ev))
             />
+            <label class="lb">"Баннер профиля"</label>
+            <div class="bn-prev">
+                {move || {
+                    let url = banner_url.get();
+                    if url.is_empty() {
+                        view! { <span>"Стандартная обложка"</span> }.into_any()
+                    } else if banner_type.get() == "video" {
+                        view! {
+                            <>
+                                <video
+                                    class="bn-media"
+                                    src=url
+                                    autoplay=true
+                                    loop=true
+                                    muted=true
+                                    playsinline=true
+                                    preload="metadata"
+                                ></video>
+                                <span class="bn-tag">"Видео"</span>
+                            </>
+                        }
+                        .into_any()
+                    } else {
+                        view! {
+                            <>
+                                <img class="bn-media" src=url alt=""/>
+                                <span class="bn-tag">"Фото"</span>
+                            </>
+                        }
+                        .into_any()
+                    }
+                }}
+            </div>
+            <div class="bn-actions">
+                <button
+                    class="chip"
+                    type="button"
+                    disabled=move || banner_busy.get() || busy.get()
+                    on:click=move |_| {
+                        if let Some(input) = banner_photo_input.get() {
+                            input.click();
+                        }
+                    }
+                >
+                    {move || if banner_busy.get() { "Загрузка…" } else { "Фото" }}
+                </button>
+                <button
+                    class="chip"
+                    type="button"
+                    disabled=move || banner_busy.get() || busy.get()
+                    on:click=move |_| {
+                        if let Some(input) = banner_video_input.get() {
+                            input.click();
+                        }
+                    }
+                >
+                    {move || if banner_busy.get() { "Загрузка…" } else { "Видео" }}
+                </button>
+                {move || {
+                    if banner_url.get().is_empty() {
+                        ().into_any()
+                    } else {
+                        view! {
+                            <button
+                                class="chip"
+                                type="button"
+                                disabled=move || banner_busy.get() || busy.get()
+                                on:click=move |_| {
+                                    remove_profile_banner(
+                                        ctx,
+                                        banner_url,
+                                        banner_type,
+                                        banner_busy,
+                                        banner_error,
+                                    )
+                                }
+                            >
+                                "Убрать"
+                            </button>
+                        }
+                        .into_any()
+                    }
+                }}
+            </div>
+            <p class="mut2 bn-hint">
+                "Фото до 2 МБ или короткое видео до 4 МБ. Баннер видят все в вашем профиле."
+            </p>
+            <Show when=move || !banner_error.get().is_empty()>
+                <p class="hint err">{move || banner_error.get()}</p>
+            </Show>
+            <input
+                class="hidden"
+                type="file"
+                accept="image/*"
+                node_ref=banner_photo_input
+                on:change=on_banner_photo
+            />
+            <input
+                class="hidden"
+                type="file"
+                accept="video/*"
+                node_ref=banner_video_input
+                on:change=on_banner_video
+            />
             <label class="lb">"Цвет аватара"</label>
             <div class="sw">
                 {[0u16, 35, 75, 140, 190, 230, 275, 320]
@@ -5877,7 +6224,11 @@ fn EditProfileModal() -> impl IntoView {
             <Show when=move || !error.get().is_empty()>
                 <p class="hint err">{move || error.get()}</p>
             </Show>
-            <button class="btn wide" disabled=move || busy.get() on:click=move |_| save()>
+            <button
+                class="btn wide"
+                disabled=move || busy.get() || banner_busy.get()
+                on:click=move |_| save()
+            >
                 {move || if busy.get() { "Сохраняем…" } else { "Сохранить" }}
             </button>
         </div>
@@ -7176,8 +7527,13 @@ fn ProfileModal(name: String) -> impl IntoView {
         .with(|s| s.premium_gift_for(&me, &name));
     let (cover_style, cover_gift) =
         gift_cover_style(status_gift.as_ref(), user.hue, user.prem && !deleted);
+    let banner = user.banner.trim().to_string();
+    let banner_type = user.banner_type.trim().to_string();
+    let show_banner = !deleted && !banner.is_empty();
     let cover_class = if deleted {
         "cov del"
+    } else if show_banner {
+        "cov custom"
     } else if cover_gift {
         "cov pm cov-gift"
     } else if user.prem {
@@ -7189,10 +7545,19 @@ fn ProfileModal(name: String) -> impl IntoView {
     view! {
         <div>
             <div class=cover_class style=cover_style>
-                <i class="orb o1"></i>
-                <i class="orb o2"></i>
-                <i class="orb o3"></i>
-                <i class="stars"></i>
+                {if show_banner {
+                    cover_media_view(banner.clone(), banner_type.clone())
+                } else {
+                    view! {
+                        <>
+                            <i class="orb o1"></i>
+                            <i class="orb o2"></i>
+                            <i class="orb o3"></i>
+                            <i class="stars"></i>
+                        </>
+                    }
+                    .into_any()
+                }}
                 <i class="fade"></i>
                 <button
                     class="ib"

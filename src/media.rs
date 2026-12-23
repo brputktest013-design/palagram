@@ -313,6 +313,40 @@ pub async fn prepare_video(file: &File) -> Result<String, String> {
     blob_to_data_url(file).await
 }
 
+/// Фото для баннера профиля: уменьшаем до ширины 1280 px и JPEG под лимит сервера.
+pub async fn prepare_banner_photo(file: &File) -> Result<String, String> {
+    if file.size() > 12_000_000.0 {
+        return Err("Фото слишком большое (до 12 МБ)".into());
+    }
+    let data_url = blob_to_data_url(file).await?;
+    let mut last_error = "Не удалось обработать фото (JPG, PNG или WebP)".to_string();
+    for (side, quality) in [(1280.0, 0.82), (960.0, 0.72)] {
+        match resize_image(&data_url, side, quality).await {
+            Ok(image) => {
+                let body_len = image
+                    .data_url
+                    .find(',')
+                    .map(|index| image.data_url.len().saturating_sub(index + 1))
+                    .unwrap_or(image.data_url.len());
+                if body_len * 3 / 4 <= 2_000_000 {
+                    return Ok(image.data_url);
+                }
+                last_error = "Фото не удалось уменьшить до 2 МБ".into();
+            }
+            Err(error) => last_error = error,
+        }
+    }
+    Err(last_error)
+}
+
+/// Видео для баннера профиля: только короткий ролик в пределах лимита сервера.
+pub async fn prepare_banner_video(file: &File) -> Result<String, String> {
+    if file.size() > 4_000_000.0 {
+        return Err("Видео для баннера слишком большое (до 4 МБ)".into());
+    }
+    blob_to_data_url(file).await
+}
+
 pub async fn prepare_file(file: &File) -> Result<String, String> {
     if file.size() > MAX_FILE_BYTES {
         return Err("Файл слишком большой (до 30 МБ)".into());

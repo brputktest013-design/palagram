@@ -275,6 +275,8 @@ function fb_account_payload(array $acc): array {
     'pid' => $pid,
     'nick' => $nick,
     'nicks' => acc_extra_nicks($acc),
+    'banner' => (string)($acc['banner'] ?? ''),
+    'banner_type' => (string)($acc['banner_type'] ?? ''),
     'num' => (string)($acc['num'] ?? ''),
     'name' => (string)($acc['name'] ?? ''),
     'bal' => (int)($acc['bal'] ?? 0),
@@ -1925,6 +1927,8 @@ function public_acc(array $a): array {
     'pid' => account_id($a),
     'nick' => $nick,
     'nicks' => acc_extra_nicks($a),
+    'banner' => (string)($a['banner'] ?? ''),
+    'banner_type' => (string)($a['banner_type'] ?? ''),
     'name' => (string)($a['name'] ?? ''),
     'username' => (string)($a['username'] ?? ''),
     'country' => (string)($a['country'] ?? ''),
@@ -2084,6 +2088,8 @@ if ($a === 'account') {
       'num' => (string)($acc['num'] ?? ''),
       'nick' => (string)($acc['nick'] ?? ''),
       'nicks' => acc_extra_nicks($acc),
+      'banner' => (string)($acc['banner'] ?? ''),
+      'banner_type' => (string)($acc['banner_type'] ?? ''),
       'pid' => account_id($acc),
       'bal' => (int)($acc['bal'] ?? 0),
       'premium' => (bool)($acc['premium'] ?? false),
@@ -2108,6 +2114,8 @@ if ($a === 'users') {
       'num' => (string)($acc['num'] ?? ''),
       'nick' => $nick,
       'nicks' => acc_extra_nicks($acc),
+      'banner' => (string)($acc['banner'] ?? ''),
+      'banner_type' => (string)($acc['banner_type'] ?? ''),
       'name' => (string)($acc['name'] ?? ''),
       'pid' => account_id($acc),
       'rank' => (int)($acc['rank'] ?? 0),
@@ -2197,6 +2205,95 @@ if ($a === 'profile') {
   fb_sync_account($updated);
   ev('profile', $num, 'обновлён профиль @' . $updated['nick']);
   out(['ok' => true, 'account' => public_acc($updated)]);
+}
+
+/** Удаляет локальный файл старого баннера, если он лежит в нашей папке banners. */
+function banner_remove_file(string $url): void {
+  if ($url === '') return;
+  $parts = parse_url($url);
+  $path = is_array($parts) && isset($parts['path']) ? (string)$parts['path'] : $url;
+  $base = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/tgbot.php'))), '/');
+  $prefix = $base . '/banners/';
+  if (strpos($path, $prefix) !== 0) return;
+  $name = basename($path);
+  if ($name === '' || strpos($name, '..') !== false || !preg_match('/^[A-Za-z0-9_.-]+$/', $name)) return;
+  $file = __DIR__ . '/banners/' . $name;
+  if (is_file($file)) @unlink($file);
+}
+
+if ($a === 'profile_banner') {
+  $acc = profile_account((string)($in['session'] ?? ''));
+  if (!$acc) fail('auth');
+  if (!empty($acc['blocked'])) fail('blocked');
+  if (!empty($acc['deleted'])) fail('deleted');
+  $num = (string)$acc['num'];
+  $h = lock();
+  $all = accounts();
+  $updated = $all[$num] ?? $acc;
+  $oldBanner = (string)($updated['banner'] ?? '');
+  if (!empty($in['remove'])) {
+    $updated['banner'] = '';
+    $updated['banner_type'] = '';
+    $all[$num] = $updated;
+    save_accounts($all);
+    unlock($h);
+    banner_remove_file($oldBanner);
+    fb_sync_account($updated);
+    ev('profile', $num, 'удалён баннер профиля');
+    out(['ok' => true, 'banner' => '', 'banner_type' => '', 'account' => public_acc($updated)]);
+  }
+  $data = (string)($in['data'] ?? '');
+  if (!preg_match('#^data:(image/(?:webp|png|jpe?g)|video/(?:mp4|webm|quicktime|3gpp));base64,#i', $data, $match)) {
+    unlock($h);
+    fail('upload_type');
+  }
+  $mime = strtolower($match[1]);
+  $bin = base64_decode(substr($data, strlen($match[0])), true);
+  if ($bin === false || $bin === '') {
+    unlock($h);
+    fail('upload_type');
+  }
+  $isVideo = strpos($mime, 'video/') === 0;
+  if ($isVideo) {
+    if (strlen($bin) > 4000000) { unlock($h); fail('upload_size'); }
+    $isMp4 = strlen($bin) > 12 && substr($bin, 4, 4) === 'ftyp';
+    $isWebm = substr($bin, 0, 4) === "\x1A\x45\xDF\xA3";
+    if (!$isMp4 && !$isWebm) { unlock($h); fail('upload_type'); }
+    $ext = $isMp4 ? 'mp4' : 'webm';
+    $kind = 'video';
+  } else {
+    if (strlen($bin) > 2000000) { unlock($h); fail('upload_size'); }
+    $info = @getimagesizefromstring($bin);
+    if (!$info || !in_array((int)$info[2], [IMAGETYPE_WEBP, IMAGETYPE_PNG, IMAGETYPE_JPEG], true)) {
+      unlock($h);
+      fail('upload_type');
+    }
+    $ext = (int)$info[2] === IMAGETYPE_JPEG ? 'jpg' : ((int)$info[2] === IMAGETYPE_PNG ? 'png' : 'webp');
+    $kind = 'image';
+  }
+  $dir = __DIR__ . '/banners';
+  if (!is_dir($dir) && !@mkdir($dir, 0755, true)) { unlock($h); fail('upload_write'); }
+  if (!is_file($dir . '/.htaccess')) {
+    @file_put_contents($dir . '/.htaccess', "<FilesMatch \"\\.(php|phtml|phar|pl|py|cgi|sh)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order deny,allow\n    Deny from all\n  </IfModule>\n</FilesMatch>\n");
+  }
+  if (!is_file($dir . '/index.html')) @file_put_contents($dir . '/index.html', '');
+  $file = $kind . '_' . preg_replace('/\D+/', '', $num) . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
+  if (@file_put_contents($dir . '/' . $file, $bin) === false) { unlock($h); fail('upload_write'); }
+  $base = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/tgbot.php'))), '/');
+  $host = (string)($_SERVER['HTTP_HOST'] ?? 'gramcord.online');
+  if (!preg_match('/^[A-Za-z0-9.\-]+(?::\d+)?$/', $host)) $host = 'gramcord.online';
+  $https = (!empty($_SERVER['HTTP_X_FORWARDED_PROTO']) && strtolower((string)$_SERVER['HTTP_X_FORWARDED_PROTO']) === 'https')
+    || (!empty($_SERVER['HTTPS']) && strtolower((string)$_SERVER['HTTPS']) !== 'off');
+  $url = ($https ? 'https' : 'http') . '://' . $host . $base . '/banners/' . $file;
+  $updated['banner'] = $url;
+  $updated['banner_type'] = $kind;
+  $all[$num] = $updated;
+  save_accounts($all);
+  unlock($h);
+  if ($oldBanner !== '' && $oldBanner !== $url) banner_remove_file($oldBanner);
+  fb_sync_account($updated);
+  ev('profile', $num, $kind === 'video' ? 'установлен видео-баннер' : 'установлен фото-баннер');
+  out(['ok' => true, 'banner' => $url, 'banner_type' => $kind, 'account' => public_acc($updated)]);
 }
 
 /** Список улучшенных моделей из встроенного каталога admin.html. */

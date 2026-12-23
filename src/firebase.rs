@@ -65,6 +65,10 @@ struct AccountMirror {
     #[serde(default)]
     nicks: Vec<String>,
     #[serde(default)]
+    banner: String,
+    #[serde(default)]
+    banner_type: String,
+    #[serde(default)]
     num: String,
     #[serde(default, alias = "deleted")]
     deleted: Option<bool>,
@@ -772,6 +776,8 @@ async fn sync_rtdb(
                 if let Some(mirror) = mirrors.get(&user.n.to_lowercase()) {
                     user.bal = mirror.bal;
                     user.nicks = crate::model::normalize_nicks(&user.n, &mirror.nicks);
+                    user.banner = mirror.banner.clone();
+                    user.banner_type = mirror.banner_type.clone();
                     if !mirror.pid.is_empty() {
                         user.pid = mirror.pid.clone();
                     }
@@ -831,6 +837,8 @@ async fn sync_rtdb(
                         dn: display,
                         num: mirror.num.clone(),
                         nicks: crate::model::normalize_nicks(&nick, &mirror.nicks),
+                        banner: mirror.banner.clone(),
+                        banner_type: mirror.banner_type.clone(),
                         pid: mirror.pid.clone(),
                         bal: mirror.bal,
                         rank: mirror.rank.unwrap_or(0),

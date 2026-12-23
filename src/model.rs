@@ -45,6 +45,12 @@ pub struct User {
     /// Дополнительные юзернеймы (юзы) на этом же аккаунте.
     #[serde(default)]
     pub nicks: Vec<String>,
+    /// Пользовательский баннер профиля: URL фото или видео.
+    #[serde(default)]
+    pub banner: String,
+    /// Тип баннера: "image" или "video".
+    #[serde(default)]
+    pub banner_type: String,
     pub bot: bool,
     pub sys: bool,
     pub owner: Option<String>,
@@ -81,6 +87,8 @@ impl Default for User {
             pid: String::new(),
             num: String::new(),
             nicks: Vec::new(),
+            banner: String::new(),
+            banner_type: String::new(),
             bot: false,
             sys: false,
             owner: None,
@@ -1043,6 +1051,8 @@ pub fn robot_user() -> User {
         pid: String::new(),
         num: String::new(),
         nicks: Vec::new(),
+        banner: String::new(),
+        banner_type: String::new(),
         bot: true,
         sys: true,
         owner: None,
