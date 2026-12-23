@@ -637,7 +637,12 @@ fn install_profile_banner(
                 return;
             }
         };
-        match api_call("profile_banner", json!({ "session": session, "data": data })).await {
+        match api_call(
+            "profile_banner",
+            json!({ "session": session, "data": data.clone() }),
+        )
+        .await
+        {
             Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
                 let new_banner = value
                     .get("banner")
@@ -649,6 +654,7 @@ fn install_profile_banner(
                     .and_then(Value::as_str)
                     .unwrap_or("")
                     .to_string();
+                banner_media_set(&new_banner, &data);
                 banner.set(new_banner.clone());
                 banner_type.set(new_type.clone());
                 ctx.state.update(|s| {
@@ -691,6 +697,7 @@ fn remove_profile_banner(
     };
     busy.set(true);
     error.set(String::new());
+    let old_banner = banner.get_untracked();
     spawn_local(async move {
         match api_call(
             "profile_banner",
@@ -699,6 +706,7 @@ fn remove_profile_banner(
         .await
         {
             Ok(value) if value.get("ok").and_then(Value::as_bool) == Some(true) => {
+                banner_media_forget(&old_banner);
                 banner.set(String::new());
                 banner_type.set(String::new());
                 ctx.state.update(|s| {
@@ -722,22 +730,116 @@ fn remove_profile_banner(
     });
 }
 
-fn cover_media_view(banner: String, banner_type: String) -> AnyView {
-    if banner_type == "video" {
-        view! {
-            <video
-                class="cov-media"
-                src=banner
-                autoplay=true
-                loop=true
-                muted=true
-                playsinline=true
-                preload="metadata"
-            ></video>
+thread_local! {
+    /// Готовые data URL баннеров по их публичному адресу.
+    static BANNER_MEDIA: RefCell<HashMap<String, RwSignal<Option<String>>>> =
+        RefCell::new(HashMap::new());
+}
+
+fn banner_file_name(url: &str) -> String {
+    let clean = url.split(['?', '#']).next().unwrap_or(url);
+    let name = clean.rsplit('/').next().unwrap_or("").trim();
+    if name.is_empty()
+        || !name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '.' || c == '-')
+    {
+        return String::new();
+    }
+    name.to_string()
+}
+
+fn banner_media_signal(url: &str) -> RwSignal<Option<String>> {
+    BANNER_MEDIA.with(|cache| {
+        if let Some(existing) = cache.borrow().get(url) {
+            return *existing;
         }
-        .into_any()
-    } else {
-        view! { <img class="cov-media" src=banner alt=""/> }.into_any()
+        let signal = RwSignal::new(None);
+        cache.borrow_mut().insert(url.to_string(), signal);
+        signal
+    })
+}
+
+fn banner_media_set(url: &str, data: &str) {
+    if url.is_empty() || data.is_empty() {
+        return;
+    }
+    let signal = banner_media_signal(url);
+    signal.set(Some(data.to_string()));
+}
+
+fn banner_media_forget(url: &str) {
+    BANNER_MEDIA.with(|cache| {
+        cache.borrow_mut().remove(url);
+    });
+}
+
+/// Загружает баннер через API: в APK запрос идёт через нативный мост
+/// с резервным маршрутом, поэтому работает даже если домен заблокирован.
+async fn load_banner_media(url: &str) -> Result<String, String> {
+    let name = banner_file_name(url);
+    if name.is_empty() {
+        return Err("not_found".into());
+    }
+    let value = api_call("banner_file", json!({ "file": name })).await?;
+    if value.get("ok").and_then(Value::as_bool) != Some(true) {
+        return Err(value
+            .get("err")
+            .and_then(Value::as_str)
+            .unwrap_or("not_found")
+            .to_string());
+    }
+    let data = value
+        .get("data")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_string();
+    if data.is_empty() {
+        return Err("not_found".into());
+    }
+    Ok(data)
+}
+
+/// Фон шапки профиля: фото или видео из баннера пользователя.
+#[component]
+fn BannerMedia(banner: String, banner_type: String) -> impl IntoView {
+    let src = banner_media_signal(&banner);
+    if src.get_untracked().is_none() {
+        let url = banner.clone();
+        spawn_local(async move {
+            match load_banner_media(&url).await {
+                Ok(data) => src.set(Some(data)),
+                // Файл не найден — остаётся стандартная обложка, без иконки битой картинки.
+                Err(err) if err == "not_found" => src.set(Some(String::new())),
+                // Сеть недоступна — пробуем прямой адрес как последний вариант.
+                Err(_) => src.set(Some(url)),
+            }
+        });
+    }
+    let is_video = banner_type == "video";
+    move || {
+        let Some(source) = src.get() else {
+            return ().into_any();
+        };
+        if source.is_empty() {
+            return ().into_any();
+        }
+        if is_video {
+            view! {
+                <video
+                    class="cov-media"
+                    src=source
+                    autoplay=true
+                    loop=true
+                    muted=true
+                    playsinline=true
+                    preload="metadata"
+                ></video>
+            }
+            .into_any()
+        } else {
+            view! { <img class="cov-media" src=source alt=""/> }.into_any()
+        }
     }
 }
 
@@ -3584,7 +3686,10 @@ fn ProfileBody(me: String) -> impl IntoView {
         <div class="profile">
             <div class=cover_class style=cover_style>
                 {if show_banner {
-                    cover_media_view(banner.clone(), banner_type.clone())
+                    view! {
+                        <BannerMedia banner=banner.clone() banner_type=banner_type.clone()/>
+                    }
+                    .into_any()
                 } else {
                     view! {
                         <>
@@ -6107,27 +6212,13 @@ fn EditProfileModal() -> impl IntoView {
                     let url = banner_url.get();
                     if url.is_empty() {
                         view! { <span>"Стандартная обложка"</span> }.into_any()
-                    } else if banner_type.get() == "video" {
-                        view! {
-                            <>
-                                <video
-                                    class="bn-media"
-                                    src=url
-                                    autoplay=true
-                                    loop=true
-                                    muted=true
-                                    playsinline=true
-                                    preload="metadata"
-                                ></video>
-                                <span class="bn-tag">"Видео"</span>
-                            </>
-                        }
-                        .into_any()
                     } else {
+                        let kind = banner_type.get();
+                        let label = if kind == "video" { "Видео" } else { "Фото" };
                         view! {
                             <>
-                                <img class="bn-media" src=url alt=""/>
-                                <span class="bn-tag">"Фото"</span>
+                                <BannerMedia banner=url.clone() banner_type=kind/>
+                                <span class="bn-tag">{label}</span>
                             </>
                         }
                         .into_any()
@@ -7546,7 +7637,10 @@ fn ProfileModal(name: String) -> impl IntoView {
         <div>
             <div class=cover_class style=cover_style>
                 {if show_banner {
-                    cover_media_view(banner.clone(), banner_type.clone())
+                    view! {
+                        <BannerMedia banner=banner.clone() banner_type=banner_type.clone()/>
+                    }
+                    .into_any()
                 } else {
                     view! {
                         <>

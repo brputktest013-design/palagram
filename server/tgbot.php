@@ -2296,6 +2296,34 @@ if ($a === 'profile_banner') {
   out(['ok' => true, 'banner' => $url, 'banner_type' => $kind, 'account' => public_acc($updated)]);
 }
 
+/** Отдаёт файл баннера как data URL: приложение грузит его через API-мост,
+ *  поэтому баннер виден даже если прямой домен недоступен из WebView. */
+if ($a === 'banner_file') {
+  $name = (string)($in['file'] ?? ($in['f'] ?? ''));
+  if ($name === '' || !preg_match('/^(image|video)_\d+_[a-f0-9]+\.(jpg|png|webp|mp4|webm)$/', $name)) {
+    fail('not_found');
+  }
+  $path = __DIR__ . '/banners/' . $name;
+  if (!is_file($path)) fail('not_found');
+  $ext = strtolower((string)pathinfo($path, PATHINFO_EXTENSION));
+  $mimes = [
+    'jpg' => 'image/jpeg',
+    'png' => 'image/png',
+    'webp' => 'image/webp',
+    'mp4' => 'video/mp4',
+    'webm' => 'video/webm',
+  ];
+  $mime = $mimes[$ext] ?? '';
+  if ($mime === '') fail('not_found');
+  $bin = @file_get_contents($path);
+  if ($bin === false || $bin === '') fail('not_found');
+  out([
+    'ok' => true,
+    'mime' => $mime,
+    'data' => 'data:' . $mime . ';base64,' . base64_encode($bin),
+  ]);
+}
+
 /** Список улучшенных моделей из встроенного каталога admin.html. */
 function tg_variant_list(string $tg): array {
   static $catalog = null;
