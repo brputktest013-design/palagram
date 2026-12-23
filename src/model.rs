@@ -586,6 +586,8 @@ pub struct Verification {
     pub icon: String,
     /// Цвет в hex, например `#4db8ff`.
     pub color: String,
+    /// URL картинки значка (если загружена в админке вместо эмодзи).
+    pub image: String,
     pub live: bool,
     pub ts: f64,
 }

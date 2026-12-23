@@ -2086,10 +2086,16 @@ fn user_marks(
             } else {
                 verification.name.trim().to_string()
             };
+            let image = verification.image.trim().to_string();
+            let is_image = !image.is_empty();
             marks.push(
                 view! {
-                    <span class="vbadge dyn" style=format!("--c:{color}") title=title>
-                        {glyph}
+                    <span class="vbadge dyn" class:img=is_image style=format!("--c:{color}") title=title>
+                        {if is_image {
+                            view! { <img src=image alt="" loading="lazy"/> }.into_any()
+                        } else {
+                            glyph.into_any()
+                        }}
                     </span>
                 }
                 .into_any(),

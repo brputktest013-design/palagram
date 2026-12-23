@@ -621,6 +621,7 @@ function verif_public(array $v, string $id = ''): array {
     'name' => (string)($v['name'] ?? ''),
     'icon' => (string)($v['icon'] ?? ''),
     'color' => (string)($v['color'] ?? ''),
+    'image' => (string)($v['image'] ?? ''),
     'live' => !empty($v['live']),
     'ts' => (int)($v['ts'] ?? 0),
   ];
@@ -3417,11 +3418,19 @@ if ($a === 'admin_verif_save') {
   } elseif (!preg_match('/^[a-zA-Z0-9_-]{1,48}$/', $id)) {
     fail('verif_id');
   }
+  $image = trim((string)($in['image'] ?? ''));
+  if ($image !== '' && !preg_match('#^https?://#i', $image)) fail('verif_image');
+  $oldImage = (string)($catalog[$id]['image'] ?? '');
+  if ($oldImage !== '' && $oldImage !== $image && preg_match('#/verifications/([A-Za-z0-9_.-]+)$#', $oldImage, $m)) {
+    $oldPath = __DIR__ . '/verifications/' . $m[1];
+    if (is_file($oldPath)) @unlink($oldPath);
+  }
   $catalog[$id] = [
     'id' => $id,
     'name' => $name,
     'icon' => $icon !== '' ? $icon : '✓',
     'color' => $color !== '' ? $color : '#4db8ff',
+    'image' => $image,
     'live' => isset($in['live']) ? (bool)$in['live'] : true,
     'ts' => (int)($catalog[$id]['ts'] ?? now()),
     'updated' => now(),
@@ -3437,6 +3446,8 @@ if ($a === 'admin_verif_delete') {
   $catalog = verifications();
   if ($id === '' || !isset($catalog[$id])) fail('not_found');
   $name = (string)($catalog[$id]['name'] ?? '');
+  $oldFile = (string)($catalog[$id]['image'] ?? '');
+  if ($oldFile !== '') @unlink(__DIR__ . '/verifications/' . $oldFile);
   unset($catalog[$id]);
   save_verifications($catalog);
   $h = lock();
@@ -3457,6 +3468,35 @@ if ($a === 'admin_verif_delete') {
   fb_sync_verifications();
   ev('verif_delete', '', 'удалён значок: ' . $name);
   out(['ok' => true, 'verifications' => verifications_public()]);
+}
+
+if ($a === 'admin_verif_upload') {
+  require_admin();
+  $name = (string)($in['name'] ?? '');
+  $data = (string)($in['data'] ?? '');
+  if (!preg_match('#^data:image/(webp|png|jpe?g);base64,#i', $data, $match)) fail('upload_type');
+  $bin = base64_decode(substr($data, strlen($match[0])), true);
+  if ($bin === false || $bin === '') fail('upload_type');
+  if (strlen($bin) > 500000) fail('upload_size');
+  $info = @getimagesizefromstring($bin);
+  if (!$info || !in_array((int)$info[2], [IMAGETYPE_WEBP, IMAGETYPE_PNG, IMAGETYPE_JPEG], true)) fail('upload_type');
+  $ext = (int)$info[2] === IMAGETYPE_JPEG ? 'jpg' : ((int)$info[2] === IMAGETYPE_PNG ? 'png' : 'webp');
+  $dir = __DIR__ . '/verifications';
+  if (!is_dir($dir) && !@mkdir($dir, 0755, true)) fail('upload_write');
+  if (!is_file($dir . '/.htaccess')) {
+    @file_put_contents($dir . '/.htaccess', "<FilesMatch \"\\.(php|phtml|phar|pl|py|cgi|sh)$\">\n  <IfModule mod_authz_core.c>\n    Require all denied\n  </IfModule>\n  <IfModule !mod_authz_core.c>\n    Order deny,allow\n    Deny from all\n  </IfModule>\n</FilesMatch>\n");
+  }
+  $slug = preg_replace('/[^a-z0-9_-]+/i', '_', (string)pathinfo($name, PATHINFO_FILENAME));
+  $slug = trim(substr((string)$slug, 0, 32), '_') ?: 'verif';
+  $file = $slug . '_' . bin2hex(random_bytes(5)) . '.' . $ext;
+  if (@file_put_contents($dir . '/' . $file, $bin) === false) fail('upload_write');
+  $base = rtrim(str_replace('\\', '/', dirname((string)($_SERVER['SCRIPT_NAME'] ?? '/tgbot.php'))), '/');
+  out([
+    'ok' => true,
+    'url' => $base . '/verifications/' . $file,
+    'file' => $file,
+    'size' => strlen($bin),
+  ]);
 }
 
 if ($a === 'admin_update') {

@@ -453,7 +453,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     const list = $('#verifList');
     if (!list) return;
     list.innerHTML = verifs().map(v => `<div class="lot">
-      <span class="lv"><i class="vhx" style="--c:${esc(v.color || '#4db8ff')}">${esc(v.icon || '✓')}</i> ${esc(v.name)}
+      <span class="lv">${v.image ? `<img class="lvimg" src="${esc(v.image)}" alt="">` : `<i class="vhx" style="--c:${esc(v.color || '#4db8ff')}">${esc(v.icon || '✓')}</i>`} ${esc(v.name)}
         <div class="lb2">${esc(v.id)} · ${v.live ? 'виден в Palagram' : 'скрыт'}</div>
       </span>
       <button class="btn ghost sm" data-vlive="${esc(v.id)}">${v.live ? 'Скрыть' : 'Выложить'}</button>
@@ -465,6 +465,59 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     list.querySelectorAll('[data-vdel]').forEach(b => b.onclick = () => deleteVerification(b.dataset.vdel));
   }
 
+  let verifImageFile = null;
+
+  function onVerifImageSelected(files) {
+    const file = files && files[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) return toast('Только изображения');
+    const url = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        // Квадратный значок 128×128 (обрезка по центру), чтобы подходило любое фото.
+        const size = 128;
+        const canvas = document.createElement('canvas');
+        canvas.width = size; canvas.height = size;
+        const ctx = canvas.getContext('2d');
+        const side = Math.min(img.width, img.height);
+        const sx = (img.width - side) / 2;
+        const sy = (img.height - side) / 2;
+        ctx.drawImage(img, sx, sy, side, side, 0, 0, size, size);
+        let dataUrl = canvas.toDataURL('image/webp', 0.9);
+        if (!/^data:image\/webp/i.test(dataUrl)) dataUrl = canvas.toDataURL('image/png');
+        verifImageFile = dataUrl;
+        $('#verifImgThumb').src = dataUrl;
+        $('#verifImgName').textContent = file.name;
+        $('#verifImgPreview').style.display = 'flex';
+        $('#verifImgBtn').textContent = '📷 Заменено';
+      } catch (e) {
+        toast('Не удалось обработать картинку');
+      } finally {
+        URL.revokeObjectURL(url);
+        const inp = $('#verifImage');
+        if (inp) inp.value = '';
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(url);
+      toast('Не удалось прочитать картинку');
+    };
+    img.src = url;
+  }
+
+  function clearVerifImage() {
+    verifImageFile = null;
+    $('#verifImgPreview').style.display = 'none';
+    $('#verifImgBtn').textContent = '📷 Картинка';
+  }
+
+  async function uploadVerifImage(dataUrl, name) {
+    const j = await api('admin_verif_upload', { name, data: dataUrl });
+    if (!j.ok || !j.url) throw new Error('Сервер не сохранил картинку');
+    return new URL(j.url, location.href).href;
+  }
+
   async function addVerification() {
     const name = ($('#verifName').value || '').trim();
     if (!name) return toast('Введите название значка');
@@ -474,11 +527,20 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
       color: $('#verifColor').value || '#4db8ff',
       live: true,
     };
+    if (verifImageFile) {
+      try {
+        const url = await uploadVerifImage(verifImageFile, name);
+        payload.image = url;
+      } catch (e) {
+        return toast('Не удалось загрузить картинку: ' + e.message);
+      }
+    }
     try {
       const j = await api('admin_verif_save', payload);
       verifState = j.verifications || verifState;
       renderVerifications();
       $('#verifName').value = '';
+      clearVerifImage();
       toast('Значок создан — появится в Palagram');
     } catch (e) { toast(e.message); }
   }
@@ -487,7 +549,10 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     const v = verifs().find(x => x.id === id);
     if (!v) return;
     try {
-      const j = await api('admin_verif_save', { id, name: v.name, icon: v.icon, color: v.color, live: !v.live });
+      const j = await api('admin_verif_save', {
+        id, name: v.name, icon: v.icon, color: v.color, image: v.image || '',
+        live: !v.live,
+      });
       verifState = j.verifications || verifState;
       renderVerifications();
       toast(v.live ? 'Значок скрыт' : 'Значок выложен');
@@ -509,6 +574,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
         name: name.trim() || v.name,
         icon: icon.trim() || '✓',
         color: color.trim() || '#4db8ff',
+        image: v.image || '',
         live: v.live,
       });
       verifState = j.verifications || verifState;
@@ -1725,12 +1791,19 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
             </div>
             <div class="card glass" style="margin-top:14px">
               <h2>Верификации</h2>
-              <div class="sub">Значок создаётся здесь и сразу появляется в Palagram — без пересборки приложения. Выдача — в карточке аккаунта.</div>
+              <div class="sub">Значок создаётся здесь и сразу появляется в Palagram — без пересборки приложения. Выдача — в карточке аккаунта. Можно загрузить свою картинку вместо эмодзи.</div>
               <div class="row" style="margin-bottom:10px">
-                <input class="fld" id="verifIcon" maxlength="8" value="✓" style="width:58px;text-align:center;padding:10px">
+                <input class="fld" id="verifIcon" maxlength="8" value="✓" style="width:58px;text-align:center;padding:10px" title="Эмодзи/символ (используется если нет картинки)">
                 <input class="fld" id="verifName" placeholder="Название, например «Проверенный»" maxlength="40" style="flex:1;min-width:150px;padding:10px">
-                <input class="fld" id="verifColor" type="color" value="#4db8ff" style="width:54px;padding:4px;height:42px">
+                <input class="fld" id="verifColor" type="color" value="#4db8ff" style="width:54px;padding:4px;height:42px" title="Цвет обводки/фона (для эмодзи)">
+                <input type="file" id="verifImage" accept="image/*" style="display:none">
+                <button class="btn sm" id="verifImgBtn" type="button">📷 Картинка</button>
                 <button class="btn sm" id="verifAdd">Создать</button>
+              </div>
+              <div id="verifImgPreview" class="row" style="margin:8px 0;display:none;align-items:center;gap:8px">
+                <img id="verifImgThumb" style="width:48px;height:48px;border-radius:10px;object-fit:cover;border:1px solid rgba(255,255,255,.15)">
+                <span id="verifImgName" class="sub" style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></span>
+                <button class="btn ghost sm" id="verifImgClear" type="button">Убрать</button>
               </div>
               <div class="lots" id="verifList"><div class="empty">Загрузка…</div></div>
             </div>
@@ -1802,6 +1875,9 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     $('#newUserCreate').onclick = createIssuedUser;
     $('#lotAdd').onclick = addLot;
     $('#verifAdd').onclick = addVerification;
+    $('#verifImgBtn').onclick = () => $('#verifImage').click();
+    $('#verifImage').onchange = (e) => onVerifImageSelected(e.target.files);
+    $('#verifImgClear').onclick = clearVerifImage;
     $('#searchForm').onsubmit = (e) => { e.preventDefault(); query = $('#q').value.trim(); page = 1; loadUsers(); };
     $('#prev').onclick = () => { if (page > 1) { page--; loadUsers(); } };
     $('#next').onclick = () => { if (page < pages) { page++; loadUsers(); } };
