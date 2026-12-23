@@ -36,6 +36,7 @@ class OtaUpdater(private val activity: MainActivity) {
         val versionName: String,
         val apkUrl: String,
         val sizeBytes: Long,
+        val notes: List<String>,
     )
 
     private var sheet: Dialog? = null
@@ -62,11 +63,20 @@ class OtaUpdater(private val activity: MainActivity) {
 
                 val manifestSize = json.optLong("size", 0L)
                 val size = if (manifestSize > 0L) manifestSize else fetchSize(apkUrl)
+                val notesArray = json.optJSONArray("notes")
+                val notes = if (notesArray != null) {
+                    (0 until notesArray.length()).mapNotNull { index ->
+                        notesArray.optString(index).trim().takeIf { it.isNotEmpty() }
+                    }
+                } else {
+                    listOfNotNull(json.optString("notes").trim().takeIf { it.isNotEmpty() })
+                }
                 val update = Update(
                     versionCode = code,
                     versionName = json.optString("versionName", "1.0.$code"),
                     apkUrl = apkUrl,
                     sizeBytes = size,
+                    notes = notes,
                 )
                 activity.runOnUiThread { showPrompt(update) }
             } catch (_: Exception) {
@@ -154,6 +164,15 @@ class OtaUpdater(private val activity: MainActivity) {
         val sizeText = formatSize(update.sizeBytes)
         if (sizeText.isNotEmpty()) metaParts.add("Вес $sizeText")
         view.findViewById<TextView>(R.id.updateMeta).text = metaParts.joinToString(" · ")
+
+        val notesBox = view.findViewById<View>(R.id.updateNotesBox)
+        if (update.notes.isEmpty()) {
+            notesBox.visibility = View.GONE
+        } else {
+            notesBox.visibility = View.VISIBLE
+            view.findViewById<TextView>(R.id.updateNotes).text =
+                update.notes.joinToString("\n") { "• $it" }
+        }
 
         view.findViewById<Button>(R.id.updateLater).setOnClickListener { dialog.dismiss() }
         view.findViewById<Button>(R.id.updateInstall).setOnClickListener {

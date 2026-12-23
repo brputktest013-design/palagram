@@ -66,18 +66,33 @@ jobs:
           -PpalagramVersionName=1.0.${{ github.run_number }}
 
       - name: OTA manifest
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
+          REPO: ${{ github.repository }}
         run: |
-          SHA=$(sha256sum android/app/build/outputs/apk/release/app-release.apk | cut -d' ' -f1)
-          SIZE=$(stat -c%s android/app/build/outputs/apk/release/app-release.apk)
-          cat > ota.json <<EOF
-          {
-            "versionCode": ${{ github.run_number }},
-            "versionName": "1.0.${{ github.run_number }}",
-            "apk": "https://github.com/${{ github.repository }}/releases/download/apk-latest/app-release.apk",
-            "sha256": "$SHA",
-            "size": $SIZE
+          set -euo pipefail
+          export SHA=$(sha256sum android/app/build/outputs/apk/release/app-release.apk | cut -d' ' -f1)
+          export SIZE=$(stat -c%s android/app/build/outputs/apk/release/app-release.apk)
+          python3 - <<'PY'
+          import json, os
+          notes = []
+          path = "android/ota-notes.txt"
+          if os.path.isfile(path):
+              with open(path, encoding="utf-8") as f:
+                  notes = [line.strip() for line in f if line.strip()]
+          code = int(os.environ["RUN_NUMBER"])
+          manifest = {
+              "versionCode": code,
+              "versionName": f"1.0.{code}",
+              "apk": f"https://github.com/{os.environ['REPO']}/releases/download/apk-latest/app-release.apk",
+              "sha256": os.environ["SHA"],
+              "size": int(os.environ["SIZE"]),
+              "notes": notes,
           }
-          EOF
+          with open("ota.json", "w", encoding="utf-8") as f:
+              json.dump(manifest, f, ensure_ascii=False, indent=2)
+              f.write("\n")
+          PY
           cat ota.json
 
       - name: Upload APK artifact

@@ -3347,6 +3347,11 @@ fn ProfileBody(me: String) -> impl IntoView {
     });
     let handle = me.clone();
     let handle_copy = me.clone();
+    let handles_line = std::iter::once(handle.clone())
+        .chain(user.nicks.iter().cloned())
+        .map(|alias| format!("@{alias}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
     let id = if user.pid.is_empty() {
         profile_id(&me)
     } else {
@@ -3432,7 +3437,10 @@ fn ProfileBody(me: String) -> impl IntoView {
                 </div>
                 <div class="card">
                     <div class="irow">
-                        <div><b>"@"{handle.clone()}</b><span class="mut2">"Имя пользователя"</span></div>
+                        <div>
+                            <b>{handles_line.clone()}</b>
+                            <span class="mut2">"Имя пользователя"</span>
+                        </div>
                         <button
                             class="ib sm"
                             aria-label="Копировать"
@@ -3444,32 +3452,6 @@ fn ProfileBody(me: String) -> impl IntoView {
                             {icon("copy", 15, false)}
                         </button>
                     </div>
-                    {user
-                        .nicks
-                        .iter()
-                        .cloned()
-                        .map(|alias| {
-                            let alias_copy = alias.clone();
-                            view! {
-                                <div class="irow">
-                                    <div>
-                                        <b>"@"{alias.clone()}</b>
-                                        <span class="mut2">"Дополнительный юзернейм"</span>
-                                    </div>
-                                    <button
-                                        class="ib sm"
-                                        aria-label="Копировать"
-                                        on:click=move |_| {
-                                            copy_text(&format!("@{alias_copy}"));
-                                            show_toast(ctx, "Ник скопирован");
-                                        }
-                                    >
-                                        {icon("copy", 15, false)}
-                                    </button>
-                                </div>
-                            }
-                        })
-                        .collect_view()}
                     <div class="irow">
                         <div><b>{id.clone()}</b><span class="mut2">"Идентификатор (ID)"</span></div>
                         <button
@@ -5853,8 +5835,8 @@ fn EditProfileModal() -> impl IntoView {
             />
             {if !user.nicks.is_empty() {
                 view! {
-                    <label class="lb">"Дополнительные юзернеймы"</label>
-                    <div class="sub" style="margin:0 0 8px">
+                    <div class="sub" style="margin:-2px 0 10px">
+                        "Также доступны: "
                         {user
                             .nicks
                             .iter()
@@ -7143,6 +7125,11 @@ fn ProfileModal(name: String) -> impl IntoView {
         .unwrap_or_default();
     let handle = name.clone();
     let handle_copy = name.clone();
+    let handles_line = std::iter::once(handle.clone())
+        .chain(user.nicks.iter().cloned())
+        .map(|alias| format!("@{alias}"))
+        .collect::<Vec<_>>()
+        .join(" · ");
     let follow_name = name.clone();
     let mute_name = name.clone();
     let block_name = name.clone();
@@ -7364,7 +7351,7 @@ fn ProfileModal(name: String) -> impl IntoView {
                         view! {
                             <div class="irow">
                                 <div>
-                                    <b>"@"{handle.clone()}</b>
+                                    <b>{handles_line.clone()}</b>
                                     <span class="mut2">"Имя пользователя"</span>
                                 </div>
                                 <button
@@ -7378,32 +7365,6 @@ fn ProfileModal(name: String) -> impl IntoView {
                                     {icon("copy", 15, false)}
                                 </button>
                             </div>
-                            {user
-                                .nicks
-                                .iter()
-                                .cloned()
-                                .map(|alias| {
-                                    let alias_copy = alias.clone();
-                                    view! {
-                                        <div class="irow">
-                                            <div>
-                                                <b>"@"{alias.clone()}</b>
-                                                <span class="mut2">"Дополнительный юзернейм"</span>
-                                            </div>
-                                            <button
-                                                class="ib sm"
-                                                aria-label="Копировать"
-                                                on:click=move |_| {
-                                                    copy_text(&format!("@{alias_copy}"));
-                                                    show_toast(ctx, "Ник скопирован");
-                                                }
-                                            >
-                                                {icon("copy", 15, false)}
-                                            </button>
-                                        </div>
-                                    }
-                                })
-                                .collect_view()}
                         }
                         .into_any()
                     } else {
