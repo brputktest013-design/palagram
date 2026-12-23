@@ -241,6 +241,27 @@ pub fn ChatView(name: String) -> impl IntoView {
         });
     }
 
+    let back_id = register_back_handler(BackLayer::Chat, move || {
+        if circle_open.get_untracked() {
+            circle_open.set(false);
+            return true;
+        }
+        if attach_open.get_untracked() {
+            attach_open.set(false);
+            return true;
+        }
+        if emoji.get_untracked() {
+            emoji.set(false);
+            return true;
+        }
+        if reply_to.get_untracked().is_some() {
+            reply_to.set(None);
+            return true;
+        }
+        false
+    });
+    on_cleanup(move || unregister_back_handler(back_id));
+
     let message_count = {
         let me = me.clone();
         let chat = chat.clone();

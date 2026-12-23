@@ -68,12 +68,14 @@ jobs:
       - name: OTA manifest
         run: |
           SHA=$(sha256sum android/app/build/outputs/apk/release/app-release.apk | cut -d' ' -f1)
+          SIZE=$(stat -c%s android/app/build/outputs/apk/release/app-release.apk)
           cat > ota.json <<EOF
           {
             "versionCode": ${{ github.run_number }},
             "versionName": "1.0.${{ github.run_number }}",
             "apk": "https://github.com/${{ github.repository }}/releases/download/apk-latest/app-release.apk",
-            "sha256": "$SHA"
+            "sha256": "$SHA",
+            "size": $SIZE
           }
           EOF
           cat ota.json

@@ -6,6 +6,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::Arc;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 use web_sys::HtmlDivElement;
@@ -88,6 +89,118 @@ struct UpgradeDoneState {
 enum UpgradeAnim {
     Spinning(UpgradeSpinState),
     Done(UpgradeDoneState),
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum BackLayer {
+    Global,
+    Chat,
+    Modal,
+}
+
+type BackHandler = Box<dyn Fn() -> bool>;
+
+thread_local! {
+    static BACK_HANDLERS: RefCell<Vec<(u64, BackLayer, BackHandler)>> = const { RefCell::new(Vec::new()) };
+    static NEXT_BACK_ID: Cell<u64> = const { Cell::new(1) };
+}
+
+fn register_back_handler<F>(layer: BackLayer, handler: F) -> u64
+where
+    F: Fn() -> bool + 'static,
+{
+    let id = NEXT_BACK_ID.with(|cell| {
+        let id = cell.get();
+        cell.set(id + 1);
+        id
+    });
+    BACK_HANDLERS.with(|handlers| {
+        handlers.borrow_mut().push((id, layer, Box::new(handler)));
+    });
+    id
+}
+
+fn unregister_back_handler(id: u64) {
+    BACK_HANDLERS.with(|handlers| {
+        handlers.borrow_mut().retain(|(handler_id, _, _)| *handler_id != id);
+    });
+}
+
+fn run_back_handlers(layer: BackLayer) -> bool {
+    let ids: Vec<u64> = BACK_HANDLERS.with(|handlers| {
+        handlers
+            .borrow()
+            .iter()
+            .rev()
+            .filter(|(_, handler_layer, _)| *handler_layer == layer)
+            .map(|(id, _, _)| *id)
+            .collect()
+    });
+    for id in ids {
+        let handled = BACK_HANDLERS.with(|handlers| {
+            handlers
+                .borrow()
+                .iter()
+                .find(|(handler_id, _, _)| *handler_id == id)
+                .map(|(_, _, handler)| handler())
+                .unwrap_or(false)
+        });
+        if handled {
+            return true;
+        }
+    }
+    false
+}
+
+/// Системная кнопка «Назад» в APK: закрывает верхний слой приложения,
+/// а не само приложение. Возвращает true, если событие обработано.
+fn handle_back(ctx: Ctx) -> bool {
+    if ctx.upgrade.get_untracked().is_some() {
+        ctx.upgrade_skip.set(true);
+        ctx.upgrade.set(None);
+        return true;
+    }
+    if ctx.viewer.get_untracked().is_some() {
+        ctx.viewer.set(None);
+        return true;
+    }
+    if ctx.modal.get_untracked().is_some() {
+        if run_back_handlers(BackLayer::Modal) {
+            return true;
+        }
+        ctx.modal.set(None);
+        return true;
+    }
+    if ctx.open_chat.get_untracked().is_some() {
+        if run_back_handlers(BackLayer::Chat) {
+            return true;
+        }
+        close_chat(ctx);
+        return true;
+    }
+    if run_back_handlers(BackLayer::Global) {
+        return true;
+    }
+    if ctx.page.get_untracked() != 1 {
+        ctx.page.set(1);
+        return true;
+    }
+    false
+}
+
+fn install_back_bridge(ctx: Ctx) {
+    let Some(window) = web_sys::window() else {
+        return;
+    };
+    let callback = Closure::<dyn Fn() -> JsValue>::new(move || {
+        JsValue::from_bool(handle_back(ctx))
+    });
+    let _ = js_sys::Reflect::set(
+        &window,
+        &JsValue::from_str("__palagramBack"),
+        callback.as_ref().unchecked_ref(),
+    );
+    callback.forget();
 }
 
 #[derive(Clone, PartialEq)]
@@ -1770,6 +1883,7 @@ pub fn app_root() -> impl IntoView {
         gift_focus,
     };
     provide_context(ctx);
+    install_back_bridge(ctx);
     crate::firebase::start(state, me);
 
     Effect::new(move |_| {
@@ -5213,6 +5327,20 @@ fn GiftsModal() -> impl IntoView {
     let confirm_upgrade = RwSignal::new(false);
     let busy_upgrade = RwSignal::new(false);
     let upgrade_error = RwSignal::new(String::new());
+    let back_id = register_back_handler(BackLayer::Modal, move || {
+        if selected.get_untracked().is_some() {
+            selected.set(None);
+            selected_claim.set(None);
+            confirm.set(false);
+            buy_error.set(String::new());
+            confirm_upgrade.set(false);
+            upgrade_error.set(String::new());
+            true
+        } else {
+            false
+        }
+    });
+    on_cleanup(move || unregister_back_handler(back_id));
     view! {
         <div class="mp gftmp">
             {move || {

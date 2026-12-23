@@ -330,6 +330,16 @@ fn PremiumSettingsCard(me: String) -> impl IntoView {
     let confirm = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(String::new());
+    let back_id = register_back_handler(BackLayer::Global, move || {
+        if confirm.get_untracked() {
+            confirm.set(false);
+            error.set(String::new());
+            true
+        } else {
+            false
+        }
+    });
+    on_cleanup(move || unregister_back_handler(back_id));
 
     view! {
         {move || {

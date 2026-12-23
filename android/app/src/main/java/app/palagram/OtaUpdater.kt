@@ -1,27 +1,44 @@
 package app.palagram
 
+import android.app.Dialog
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.graphics.Color
+import android.graphics.drawable.ColorDrawable
 import android.net.Uri
+import android.os.Build
+import android.view.Gravity
+import android.view.LayoutInflater
+import android.view.View
+import android.view.WindowManager
+import android.widget.Button
+import android.widget.TextView
 import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.Locale
 
 /**
  * Проверка обновлений через GitHub Releases.
  *
  * Манифест `ota.json` лежит в релизе `apk-latest` рядом с APK.
- * Сам APK скачивается браузером: приложение не просит разрешение
- * на установку неизвестных приложений и не запускает установщик само.
+ * Обновление показывается нижней шторкой в стиле приложения: версия, вес
+ * установочного файла и кнопка «Обновить». Сам APK скачивается браузером:
+ * приложение не просит разрешение на установку неизвестных приложений.
  */
 class OtaUpdater(private val activity: MainActivity) {
     private data class Update(
         val versionCode: Int,
         val versionName: String,
         val apkUrl: String,
+        val sizeBytes: Long,
     )
+
+    private var sheet: Dialog? = null
 
     fun check() {
         Thread {
@@ -43,10 +60,13 @@ class OtaUpdater(private val activity: MainActivity) {
                 val apkUrl = json.optString("apk")
                 if (code <= BuildConfig.VERSION_CODE || apkUrl.isBlank()) return@Thread
 
+                val manifestSize = json.optLong("size", 0L)
+                val size = if (manifestSize > 0L) manifestSize else fetchSize(apkUrl)
                 val update = Update(
                     versionCode = code,
                     versionName = json.optString("versionName", "1.0.$code"),
                     apkUrl = apkUrl,
+                    sizeBytes = size,
                 )
                 activity.runOnUiThread { showPrompt(update) }
             } catch (_: Exception) {
@@ -55,18 +75,101 @@ class OtaUpdater(private val activity: MainActivity) {
         }.start()
     }
 
+    private fun fetchSize(apkUrl: String): Long {
+        return try {
+            val connection = (URL(apkUrl).openConnection() as HttpURLConnection).apply {
+                requestMethod = "HEAD"
+                connectTimeout = 10_000
+                readTimeout = 10_000
+                instanceFollowRedirects = true
+                useCaches = false
+                setRequestProperty("User-Agent", "PalagramApp/${BuildConfig.VERSION_NAME}")
+            }
+            val length = connection.contentLengthLong
+            connection.disconnect()
+            if (length > 0L) length else 0L
+        } catch (_: Exception) {
+            0L
+        }
+    }
+
+    private fun formatSize(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val kb = bytes / 1024.0
+        if (kb < 1024.0) {
+            return String.format(Locale.US, "%.0f КБ", kb)
+        }
+        val mb = kb / 1024.0
+        return String.format(Locale.US, "%.1f", mb).replace('.', ',') + " МБ"
+    }
+
     private fun showPrompt(update: Update) {
         if (activity.isFinishing || activity.isDestroyed) return
-        AlertDialog.Builder(activity)
-            .setTitle("Обновление Palagram")
-            .setMessage(
-                "Доступна версия ${update.versionName}.\n\n" +
-                    "APK скачается в браузере. После загрузки откройте файл " +
-                    "и подтвердите установку."
+        val current = sheet
+        if (current != null && current.isShowing) return
+
+        val view = LayoutInflater.from(activity).inflate(R.layout.view_update_sheet, null)
+        val dialog = Dialog(activity, android.R.style.Theme_Translucent_NoTitleBar)
+        dialog.setContentView(view)
+        dialog.setCanceledOnTouchOutside(true)
+        dialog.setCancelable(true)
+
+        val window = dialog.window ?: return
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        window.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+        window.addFlags(WindowManager.LayoutParams.FLAG_DIM_BEHIND)
+        window.statusBarColor = Color.TRANSPARENT
+        window.navigationBarColor = Color.TRANSPARENT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+            window.isStatusBarContrastEnforced = false
+        }
+        val attrs = window.attributes
+        attrs.gravity = Gravity.BOTTOM
+        attrs.width = WindowManager.LayoutParams.MATCH_PARENT
+        attrs.height = WindowManager.LayoutParams.WRAP_CONTENT
+        attrs.dimAmount = 0.55f
+        attrs.windowAnimations = R.style.UpdateSheetAnimation
+        window.attributes = attrs
+
+        val root = view.findViewById<View>(R.id.sheetRoot)
+        val baseLeft = root.paddingLeft
+        val baseTop = root.paddingTop
+        val baseRight = root.paddingRight
+        val baseBottom = root.paddingBottom
+        ViewCompat.setOnApplyWindowInsetsListener(root) { v, insets ->
+            val bars = insets.getInsets(
+                WindowInsetsCompat.Type.systemBars() or WindowInsetsCompat.Type.displayCutout()
             )
-            .setPositiveButton("Скачать") { _, _ -> openUpdate(update) }
-            .setNegativeButton("Позже", null)
-            .show()
+            v.setPadding(
+                baseLeft + bars.left,
+                baseTop,
+                baseRight + bars.right,
+                baseBottom + bars.bottom
+            )
+            WindowInsetsCompat.CONSUMED
+        }
+
+        val metaParts = mutableListOf("Версия ${update.versionName}")
+        val sizeText = formatSize(update.sizeBytes)
+        if (sizeText.isNotEmpty()) metaParts.add("Вес $sizeText")
+        view.findViewById<TextView>(R.id.updateMeta).text = metaParts.joinToString(" · ")
+
+        view.findViewById<Button>(R.id.updateLater).setOnClickListener { dialog.dismiss() }
+        view.findViewById<Button>(R.id.updateInstall).setOnClickListener {
+            dialog.dismiss()
+            openUpdate(update)
+        }
+        dialog.setOnDismissListener {
+            if (sheet === dialog) sheet = null
+        }
+        sheet = dialog
+        dialog.show()
+        window.setLayout(
+            WindowManager.LayoutParams.MATCH_PARENT,
+            WindowManager.LayoutParams.WRAP_CONTENT
+        )
+        ViewCompat.requestApplyInsets(root)
     }
 
     private fun openUpdate(update: Update) {

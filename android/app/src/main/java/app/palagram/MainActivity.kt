@@ -304,7 +304,23 @@ class MainActivity : AppCompatActivity() {
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
-                if (web.canGoBack()) web.goBack() else finish()
+                if (!::web.isInitialized) {
+                    moveTaskToBack(true)
+                    return
+                }
+                // Сначала отдаём «Назад» приложению: оно закроет верхний слой
+                // (карточку, чат, модалку, вкладку). Если закрывать нечего,
+                // сворачиваем приложение, но не завершаем его.
+                web.evaluateJavascript(
+                    "(function(){try{return !!(window.__palagramBack && window.__palagramBack());}catch(e){return false;}})()"
+                ) { result ->
+                    if (result == "true") return@evaluateJavascript
+                    if (web.canGoBack()) {
+                        web.goBack()
+                    } else {
+                        moveTaskToBack(true)
+                    }
+                }
             }
         })
 
