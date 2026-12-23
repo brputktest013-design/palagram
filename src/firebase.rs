@@ -63,6 +63,8 @@ struct AccountMirror {
     #[serde(default)]
     nick: String,
     #[serde(default)]
+    nicks: Vec<String>,
+    #[serde(default)]
     num: String,
     #[serde(default, alias = "deleted")]
     deleted: Option<bool>,
@@ -722,7 +724,9 @@ async fn sync_rtdb(
                 .unwrap_or_default()
         });
         let my_mirror = balances.values().find(|mirror| {
-            (!me_pid.is_empty() && mirror.pid == me_pid) || mirror.nick.eq_ignore_ascii_case(me)
+            (!me_pid.is_empty() && mirror.pid == me_pid)
+                || mirror.nick.eq_ignore_ascii_case(me)
+                || mirror.nicks.iter().any(|nick| nick.eq_ignore_ascii_case(me))
         });
         // Ник могли изменить в боте или админке — забираем его из зеркала.
         let renamed = my_mirror
@@ -767,6 +771,7 @@ async fn sync_rtdb(
             for user in s.users.values_mut() {
                 if let Some(mirror) = mirrors.get(&user.n.to_lowercase()) {
                     user.bal = mirror.bal;
+                    user.nicks = crate::model::normalize_nicks(&user.n, &mirror.nicks);
                     if !mirror.pid.is_empty() {
                         user.pid = mirror.pid.clone();
                     }
@@ -825,6 +830,7 @@ async fn sync_rtdb(
                         n: nick.clone(),
                         dn: display,
                         num: mirror.num.clone(),
+                        nicks: crate::model::normalize_nicks(&nick, &mirror.nicks),
                         pid: mirror.pid.clone(),
                         bal: mirror.bal,
                         rank: mirror.rank.unwrap_or(0),

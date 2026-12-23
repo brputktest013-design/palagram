@@ -260,6 +260,8 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
       auth: 'Нужен вход',
       nick: 'Ник: латиница, цифры и _ (до 32 символов)',
       nick_busy: 'Этот ник уже занят',
+      nick_limit: 'На аккаунте уже 20 юзернеймов',
+      nick_primary: 'Основной ник нельзя снять — сначала смените основной ник',
       name: 'Имя: от 1 до 40 символов',
       text: 'Текст: от 1 до 2000 символов',
       not_found: 'Аккаунт не найден',
@@ -1632,7 +1634,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
             </div>
             <div class="card glass" style="margin-top:14px">
               <h2>Выдача по ID</h2>
-              <div class="sub">Найдите аккаунт по Palagram ID, Telegram ID, номеру или нику — откроется карточка. Номер, юзернейм и баланс выдаются внутри карточки выбранному аккаунту.</div>
+              <div class="sub">Найдите аккаунт по Palagram ID, Telegram ID, номеру или нику — откроется карточка. Внутри карточки можно выдать номер, дополнительный юз (несколько юзернеймов на одном аккаунте, например @root и @Larp) и баланс.</div>
               <form class="search" id="idForm">
                 <input class="fld" id="idLookup" placeholder="Palagram ID или Telegram ID" inputmode="numeric">
                 <button class="btn sm">Найти</button>
@@ -1734,7 +1736,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
             </div>
             <div class="card glass" style="margin-top:14px">
               <h2>Номера и юзернеймы</h2>
-              <div class="sub">Лоты для магазина. Цена — в граммах. Выдача привязывается к аккаунту по Palagram ID или Telegram ID; выданный лот исчезает из продажи.</div>
+              <div class="sub">Лоты для магазина. Цена — в граммах. Выдача привязывается к аккаунту по Palagram ID или Telegram ID; выданный юзернейм добавляется к аккаунту дополнительным юзом, лот исчезает из продажи.</div>
               <div class="row" style="margin-bottom:8px">
                 <select class="fld" id="lotKind" style="width:132px;padding:10px">
                   <option value="num">Номер</option>
@@ -1911,9 +1913,11 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
           u.blocked ? '<span class="pill bn">бан</span>' : '',
           u.rank > 0 ? `<span class="pill">${u.rank}</span>` : '',
         ].join(' ');
+        const aliases = Array.isArray(u.nicks) ? u.nicks : [];
+        const handles = [u.nick, ...aliases].filter(Boolean).map(n => '@' + n).join(' · ');
         const meta = isDeleted
           ? `ID ${esc(u.pid || '—')} · подарки сохранены`
-          : `${esc(u.nick ? '@' + u.nick : '')} · № ${esc(u.num)} · ID ${esc(u.pid || '—')} · ${Number(u.bal || 0)} ${esc(currency)}${u.username ? ' · tg @' + esc(u.username) : ''}`;
+          : `${esc(handles)} · № ${esc(u.num)} · ID ${esc(u.pid || '—')} · ${Number(u.bal || 0)} ${esc(currency)}${u.username ? ' · tg @' + esc(u.username) : ''}`;
         return `<button class="user" data-num="${esc(u.num)}">
           <span class="avatar ${isDeleted ? 'del' : ''}" style="--h:${hue}">${esc(initial)}</span>
           <span class="info">
@@ -2084,6 +2088,11 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     if (!current) return;
     const u = current;
     const isDeleted = !!u.deleted;
+    const aliases = Array.isArray(u.nicks) ? u.nicks : [];
+    const allHandles = [u.nick, ...aliases].filter(Boolean).map(n => '@' + esc(n)).join(' · ');
+    const aliasChips = aliases.length
+      ? aliases.map(a => `<span class="pill" style="display:inline-flex;align-items:center;gap:6px">@${esc(a)}<button type="button" data-remove-nick="${esc(a)}" aria-label="Снять юз" style="background:none;border:0;color:inherit;padding:0;cursor:pointer;font:inherit;line-height:1">✕</button></span>`).join(' ')
+      : '<span class="sub" style="margin:0">Дополнительных юзов нет</span>';
     const selectedVf = Array.isArray(u.vf) ? u.vf : [];
     const verifBoxes = verifs().map(v => `<label class="vchk"><input type="checkbox" data-vf="${esc(v.id)}" ${selectedVf.includes(v.id) ? 'checked' : ''}><i class="vhx" style="--c:${esc(v.color || '#4db8ff')}">${esc(v.icon || '✓')}</i>${esc(v.name)}</label>`).join('');
     const codeLine = currentCode && currentCode.active
@@ -2093,7 +2102,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     overlay.className = 'overlay';
     overlay.innerHTML = `<div class="sheet">
       <div style="display:flex;justify-content:space-between;gap:12px;align-items:flex-start">
-        <div><h3>${esc(isDeleted ? 'Удалённый аккаунт' : (u.name || u.nick))} ${isDeleted ? '<span class="pill bn">удалён</span>' : ''}</h3><div class="sub">№ ${esc(u.num)} · ${isDeleted ? '' : '@' + esc(u.nick) + ' · '}ID ${esc(u.pid || '—')}${u.username ? ' · tg @' + esc(u.username) : ''}</div></div>
+        <div><h3>${esc(isDeleted ? 'Удалённый аккаунт' : (u.name || u.nick))} ${isDeleted ? '<span class="pill bn">удалён</span>' : ''}</h3><div class="sub">№ ${esc(u.num)} · ${isDeleted ? '' : allHandles + ' · '}ID ${esc(u.pid || '—')}${u.username ? ' · tg @' + esc(u.username) : ''}</div></div>
         <button class="btn ghost sm" data-close>Закрыть</button>
       </div>
       ${isDeleted ? '<div class="sub" style="padding:12px 14px;border-radius:14px;background:rgba(255,93,93,.1);border:1px solid rgba(255,93,93,.25);color:#ff9a9a">Аккаунт удалён. ID и подарки сохранены, вход заблокирован. Восстановите аккаунт, чтобы снова им управлять.</div>' : ''}
@@ -2104,7 +2113,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
         <button class="btn ghost sm" data-reset>Сбросить код</button>
       </div>
       <div class="sub">${codeLine} · создан ${date(u.created)} · активность ${timeAgo(u.seen)}</div>
-      <div class="sub" style="margin:0 0 8px;color:var(--ac)">Все выдачи ниже применяются только к этому аккаунту${isDeleted ? '' : ' — @' + esc(u.nick) + ' · № ' + esc(u.num) + ' · ID ' + esc(u.pid || '—')}.</div>
+      <div class="sub" style="margin:0 0 8px;color:var(--ac)">Все выдачи ниже применяются только к этому аккаунту${isDeleted ? '' : ' — ' + allHandles + ' · № ' + esc(u.num) + ' · ID ' + esc(u.pid || '—')}.</div>
       <label class="lb">Баланс — ${esc(currency)}</label>
       <div class="row">
         <input class="fld" id="uBal" type="number" min="0" step="1" value="${Number(u.bal || 0)}" style="flex:1">
@@ -2116,12 +2125,14 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
         <input class="fld" id="uNewNum" inputmode="numeric" placeholder="Пусто — сгенерировать" style="flex:1">
         <button class="btn sm" data-issue-num>Выдать номер</button>
       </div>
-      <label class="lb">Выдать юзернейм этому аккаунту</label>
+      <label class="lb">ID + юз: несколько юзернеймов на одном аккаунте</label>
+      <div class="sub" style="margin:0 0 6px">Например, @root и @Larp на одном аккаунте. Дополнительный юз добавляется к аккаунту, основной ник и данные сохраняются.</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">${aliasChips}</div>
       <div class="row">
-        <input class="fld" id="uNewNick" maxlength="32" placeholder="Новый ник" style="flex:1">
-        <button class="btn sm" data-issue-nick>Выдать ник</button>
+        <input class="fld" id="uNewNick" maxlength="32" placeholder="Дополнительный юз, например Larp" style="flex:1">
+        <button class="btn sm" data-issue-nick>Выдать юз</button>
       </div>
-      <label class="lb">Ник</label>
+      <label class="lb">Основной ник (ID аккаунта)</label>
       <input class="fld" id="uNick" maxlength="32" value="${esc(u.nick)}">
       <label class="lb">Имя</label>
       <input class="fld" id="uName" maxlength="40" value="${esc(u.name)}">
@@ -2187,15 +2198,26 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     };
     overlay.querySelector('[data-issue-nick]').onclick = async () => {
       const nick = $('#uNewNick').value.trim();
-      if (!nick) return toast('Введите ник');
+      if (!nick) return toast('Введите юз');
       try {
         const j = await api('admin_issue_nick', { pid: u.pid || '', id: u.pid || u.num, nick });
-        toast('Ник выдан этому аккаунту: @' + j.user.nick + ' · № ' + j.user.num);
+        toast(j.same ? 'Этот юз уже есть у аккаунта: @' + j.user.nick : 'Юз выдан: @' + nick.replace(/^@/, '') + ' → @' + j.user.nick);
         close();
         openUser(j.user.num);
         loadUsers();
       } catch (e) { toast(e.message); }
     };
+    overlay.querySelectorAll('[data-remove-nick]').forEach(btn => btn.onclick = async () => {
+      const nick = btn.dataset.removeNick || '';
+      if (!nick || !confirm('Снять юз @' + nick + ' с аккаунта?')) return;
+      try {
+        const j = await api('admin_remove_nick', { pid: u.pid || '', id: u.pid || u.num, nick });
+        toast('Юз снят: @' + nick);
+        close();
+        openUser(j.user.num);
+        loadUsers();
+      } catch (e) { toast(e.message); }
+    });
     overlay.querySelector('[data-code]').onclick = async () => {
       try {
         await api('admin_send_code', { num: u.num });

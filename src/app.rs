@@ -414,6 +414,17 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         .and_then(Value::as_str)
         .unwrap_or("")
         .to_string();
+    let extra_nicks: Vec<String> = account
+        .get("nicks")
+        .and_then(Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(Value::as_str)
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default();
     let nick = if !raw_nick.is_empty()
         && raw_nick
             .chars()
@@ -466,6 +477,7 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         .unwrap_or("")
         .to_string();
     let owner = nick.eq_ignore_ascii_case(OWNER);
+    let nicks = crate::model::normalize_nicks(&nick, &extra_nicks);
     let secret = format!("bot:{num}");
 
     ctx.state.update(|s| {
@@ -500,6 +512,7 @@ fn login_with_bot(ctx: Ctx, value: &Value) -> Result<(), String> {
         user.ver = !deleted && (verified || owner);
         user.prem = !deleted && (premium || owner);
         user.vf = if deleted { Vec::new() } else { vf.clone() };
+        user.nicks = nicks.clone();
         user.bal = balance;
         if !pid.is_empty() {
             user.pid = pid.clone();
@@ -630,6 +643,14 @@ fn open_chat(ctx: Ctx, name: &str) {
     let Some(me) = ctx.me.get_untracked() else {
         return;
     };
+    let target = ctx.state.with_untracked(|s| {
+        if s.users.contains_key(name) || s.groups.contains_key(name) {
+            name.to_string()
+        } else {
+            s.resolve_nick(name)
+        }
+    });
+    let name = target.as_str();
     if !ctx
         .state
         .with_untracked(|s| s.users.contains_key(name) || s.groups.contains_key(name))
@@ -770,7 +791,7 @@ fn bot_reply(ctx: Ctx, me: String, text: String) {
                 || !name.chars().all(|c| c.is_alphanumeric() || c == '_')
             {
                 answer = "Ник бота: 3–20 символов, буквы, цифры и «_».".into();
-            } else if ctx.state.with_untracked(|s| s.users.contains_key(&name)) {
+            } else if ctx.state.with_untracked(|s| s.nick_taken(&name)) {
                 answer = format!("Ник @{name} уже занят. Выберите другой.");
             } else {
                 let n = name.clone();
@@ -1928,6 +1949,18 @@ pub fn app_root() -> impl IntoView {
                                 .collect()
                         })
                         .unwrap_or_default();
+                    let extra_nicks: Vec<String> = account
+                        .get("nicks")
+                        .and_then(Value::as_array)
+                        .map(|items| {
+                            items
+                                .iter()
+                                .filter_map(Value::as_str)
+                                .map(str::to_string)
+                                .collect()
+                        })
+                        .unwrap_or_default();
+                    let nicks = crate::model::normalize_nicks(&nick, &extra_nicks);
                     state.update(|s| {
                         if let Some(price) = premium_price {
                             s.premium_price = price;
@@ -1936,6 +1969,7 @@ pub fn app_root() -> impl IntoView {
                             || nick.eq_ignore_ascii_case(MAIN_OWNER);
                         if let Some(user) = s.users.get_mut(&nick) {
                             user.bal = bal;
+                            user.nicks = nicks.clone();
                             if !pid.is_empty() {
                                 user.pid = pid;
                             }
@@ -2004,6 +2038,17 @@ pub fn app_root() -> impl IntoView {
                             .unwrap_or(false);
                         let seen = item.get("seen").and_then(Value::as_f64).unwrap_or(0.0)
                             * 1000.0;
+                        let extra_nicks: Vec<String> = item
+                            .get("nicks")
+                            .and_then(Value::as_array)
+                            .map(|list| {
+                                list.iter()
+                                    .filter_map(Value::as_str)
+                                    .map(str::to_string)
+                                    .collect()
+                            })
+                            .unwrap_or_default();
+                        let nicks = crate::model::normalize_nicks(&nick, &extra_nicks);
                         let user = s.users.entry(nick.clone()).or_insert_with(|| User {
                             n: nick.clone(),
                             dn: if name.is_empty() {
@@ -2026,6 +2071,7 @@ pub fn app_root() -> impl IntoView {
                         if !pid.is_empty() {
                             user.pid = pid.clone();
                         }
+                        user.nicks = nicks;
                         user.rank = user.rank.max(rank);
                         user.prem = user.prem || prem;
                         user.ver = user.ver || ver;
@@ -2945,6 +2991,9 @@ fn ChatsPage() -> impl IntoView {
                     || ctx
                         .state
                         .with(|s| s.display(&row.name).to_lowercase().contains(&q))
+                    || ctx
+                        .state
+                        .with(|s| s.users.get(&row.name).is_some_and(|u| u.nick_matches(&q)))
                     || (!q_num.is_empty()
                         && ctx.state.with(|s| {
                             s.users
@@ -2977,7 +3026,7 @@ fn ChatsPage() -> impl IntoView {
                 .filter(|u| {
                     u.n != me
                         && !peers.contains(&u.n)
-                        && (u.n.to_lowercase().contains(&q)
+                        && (u.nick_matches(&q)
                             || u.dn.to_lowercase().contains(&q)
                             || (!q_num.is_empty() && u.num.contains(&q_num)))
                 })
@@ -3207,7 +3256,7 @@ fn PeoplePage() -> impl IntoView {
                             .filter(|u| !u.bot && !u.sys && u.n != me && !u.del)
                             .filter(|u| {
                                 q.is_empty()
-                                    || u.n.to_lowercase().contains(&q)
+                                    || u.nick_matches(&q)
                                     || u.dn.to_lowercase().contains(&q)
                                     || (!q_num.is_empty() && u.num.contains(&q_num))
                             })
@@ -3395,6 +3444,32 @@ fn ProfileBody(me: String) -> impl IntoView {
                             {icon("copy", 15, false)}
                         </button>
                     </div>
+                    {user
+                        .nicks
+                        .iter()
+                        .cloned()
+                        .map(|alias| {
+                            let alias_copy = alias.clone();
+                            view! {
+                                <div class="irow">
+                                    <div>
+                                        <b>"@"{alias.clone()}</b>
+                                        <span class="mut2">"Дополнительный юзернейм"</span>
+                                    </div>
+                                    <button
+                                        class="ib sm"
+                                        aria-label="Копировать"
+                                        on:click=move |_| {
+                                            copy_text(&format!("@{alias_copy}"));
+                                            show_toast(ctx, "Ник скопирован");
+                                        }
+                                    >
+                                        {icon("copy", 15, false)}
+                                    </button>
+                                </div>
+                            }
+                        })
+                        .collect_view()}
                     <div class="irow">
                         <div><b>{id.clone()}</b><span class="mut2">"Идентификатор (ID)"</span></div>
                         <button
@@ -3683,6 +3758,9 @@ fn ModalHost() -> impl IntoView {
                                     view! { <ChatMenuModal name=name/> }.into_any()
                                 }
                                 Modal::Profile(name) => {
+                                    let name = ctx
+                                        .state
+                                        .with_untracked(|s| s.resolve_nick(&name));
                                     let is_group = ctx
                                         .state
                                         .with_untracked(|s| s.is_group(&name));
@@ -4728,7 +4806,7 @@ fn gift_detail_view(
                     u.n != me_local
                         && !u.bot
                         && !u.del
-                        && (u.n.to_lowercase().starts_with(&q)
+                        && (u.nick_matches(&q)
                             || u.dn.to_lowercase().contains(&q))
                 })
                 .map(|u| (u.n.clone(), s.display(&u.n)))
@@ -5539,7 +5617,7 @@ fn NewGroupModal(kind: String) -> impl IntoView {
         let id = ctx.state.with(|s| {
             let mut candidate = id.clone();
             let mut index = 2;
-            while s.groups.contains_key(&candidate) || s.users.contains_key(&candidate) {
+            while s.nick_taken(&candidate) {
                 candidate = format!("{id}_{index}");
                 index += 1;
             }
@@ -5773,6 +5851,23 @@ fn EditProfileModal() -> impl IntoView {
                 prop:value=move || nick.get()
                 on:input=move |ev| nick.set(event_target_value(&ev))
             />
+            {if !user.nicks.is_empty() {
+                view! {
+                    <label class="lb">"Дополнительные юзернеймы"</label>
+                    <div class="sub" style="margin:0 0 8px">
+                        {user
+                            .nicks
+                            .iter()
+                            .map(|alias| format!("@{alias}"))
+                            .collect::<Vec<_>>()
+                            .join(" · ")}
+                        " — выдаются в админке"
+                    </div>
+                }
+                .into_any()
+            } else {
+                ().into_any()
+            }}
             <label class="lb">"О себе"</label>
             <input
                 class="fld"
@@ -7037,6 +7132,9 @@ fn GroupProfileModal(name: String) -> impl IntoView {
 #[component]
 fn ProfileModal(name: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
+    let name = ctx
+        .state
+        .with_untracked(|s| s.resolve_nick(&name));
     let me = ctx.me.get_untracked().unwrap_or_default();
     let own = name == me;
     let user = ctx
@@ -7280,6 +7378,32 @@ fn ProfileModal(name: String) -> impl IntoView {
                                     {icon("copy", 15, false)}
                                 </button>
                             </div>
+                            {user
+                                .nicks
+                                .iter()
+                                .cloned()
+                                .map(|alias| {
+                                    let alias_copy = alias.clone();
+                                    view! {
+                                        <div class="irow">
+                                            <div>
+                                                <b>"@"{alias.clone()}</b>
+                                                <span class="mut2">"Дополнительный юзернейм"</span>
+                                            </div>
+                                            <button
+                                                class="ib sm"
+                                                aria-label="Копировать"
+                                                on:click=move |_| {
+                                                    copy_text(&format!("@{alias_copy}"));
+                                                    show_toast(ctx, "Ник скопирован");
+                                                }
+                                            >
+                                                {icon("copy", 15, false)}
+                                            </button>
+                                        </div>
+                                    }
+                                })
+                                .collect_view()}
                         }
                         .into_any()
                     } else {

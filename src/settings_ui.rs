@@ -1318,7 +1318,6 @@ fn SettingsBody(me: String) -> impl IntoView {
                             }
                         }}
                     </b>
-                    <small>"Локальные чаты и медиа хранятся только на этом устройстве"</small>
                 </span>
                 <em>"Rust · WASM"</em>
             </div>

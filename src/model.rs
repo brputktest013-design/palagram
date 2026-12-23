@@ -42,6 +42,9 @@ pub struct User {
     pub pid: String,
     /// Номер аккаунта из бота (логин). Виден в профиле.
     pub num: String,
+    /// Дополнительные юзернеймы (юзы) на этом же аккаунте.
+    #[serde(default)]
+    pub nicks: Vec<String>,
     pub bot: bool,
     pub sys: bool,
     pub owner: Option<String>,
@@ -77,6 +80,7 @@ impl Default for User {
             bal: 0,
             pid: String::new(),
             num: String::new(),
+            nicks: Vec::new(),
             bot: false,
             sys: false,
             owner: None,
@@ -796,6 +800,7 @@ impl AppState {
             return false;
         };
         user.n = new.to_string();
+        user.nicks.retain(|nick| !nick.eq_ignore_ascii_case(new));
         self.users.insert(new.to_string(), user);
 
         let keys: Vec<String> = self.msgs.keys().cloned().collect();
@@ -873,6 +878,40 @@ impl AppState {
         }
         self.msgs.entry(dm_key(new, new)).or_default();
         true
+    }
+
+    /// Основной ник пользователя, если передали его дополнительный юз.
+    pub fn resolve_nick(&self, name: &str) -> String {
+        if self.users.contains_key(name) {
+            return name.to_string();
+        }
+        let lower = name.trim().trim_start_matches('@').to_lowercase();
+        if lower.is_empty() {
+            return name.to_string();
+        }
+        for user in self.users.values() {
+            if user.n.to_lowercase() == lower
+                || user.nicks.iter().any(|nick| nick.to_lowercase() == lower)
+            {
+                return user.n.clone();
+            }
+        }
+        name.to_string()
+    }
+
+    /// Занят ли ник или дополнительный юз пользователем или группой.
+    pub fn nick_taken(&self, name: &str) -> bool {
+        if self.groups.contains_key(name) {
+            return true;
+        }
+        let lower = name.trim().trim_start_matches('@').to_lowercase();
+        if lower.is_empty() {
+            return false;
+        }
+        self.users.values().any(|user| {
+            user.n.to_lowercase() == lower
+                || user.nicks.iter().any(|nick| nick.to_lowercase() == lower)
+        })
     }
 
     pub fn display(&self, name: &str) -> String {
@@ -1003,6 +1042,7 @@ pub fn robot_user() -> User {
         bal: 0,
         pid: String::new(),
         num: String::new(),
+        nicks: Vec::new(),
         bot: true,
         sys: true,
         owner: None,
@@ -1016,6 +1056,39 @@ pub fn robot_user() -> User {
         privacy: Privacy::default(),
         nf: String::new(),
     }
+}
+
+impl User {
+    /// Совпадает ли основной ник или дополнительный юз с запросом (в нижнем регистре).
+    pub fn nick_matches(&self, query_lower: &str) -> bool {
+        self.n.to_lowercase().contains(query_lower)
+            || self
+                .nicks
+                .iter()
+                .any(|nick| nick.to_lowercase().contains(query_lower))
+    }
+}
+
+/// Чистит дополнительные юзернеймы: только латиница/цифры/«_», без основного
+/// ника, без дублей по регистру, не больше 20 штук.
+pub fn normalize_nicks(primary: &str, raw: &[String]) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for item in raw {
+        let nick = item.trim().trim_start_matches('@').to_string();
+        if nick.is_empty()
+            || nick.len() > 32
+            || !nick.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+            || nick.eq_ignore_ascii_case(primary)
+            || out.iter().any(|existing| existing.eq_ignore_ascii_case(&nick))
+        {
+            continue;
+        }
+        out.push(nick);
+        if out.len() >= 20 {
+            break;
+        }
+    }
+    out
 }
 
 pub fn dm_key(a: &str, b: &str) -> String {

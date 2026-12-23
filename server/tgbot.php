@@ -274,6 +274,7 @@ function fb_account_payload(array $acc): array {
   return [
     'pid' => $pid,
     'nick' => $nick,
+    'nicks' => acc_extra_nicks($acc),
     'num' => (string)($acc['num'] ?? ''),
     'name' => (string)($acc['name'] ?? ''),
     'bal' => (int)($acc['bal'] ?? 0),
@@ -663,6 +664,70 @@ function account_id(array $acc): string {
   if ($pid !== '' && preg_match('/^\d{1,12}$/', $pid)) return str_pad($pid, 9, '0', STR_PAD_LEFT);
   return pid_for((string)($acc['nick'] ?? ''));
 }
+/** Дополнительные юзернеймы аккаунта (кроме основного ника). */
+function acc_extra_nicks(array $acc): array {
+  $main = trim((string)($acc['nick'] ?? ''));
+  $list = $acc['nicks'] ?? [];
+  if (!is_array($list)) return [];
+  $out = [];
+  foreach ($list as $raw) {
+    if (!is_string($raw)) continue;
+    $nick = ltrim(trim($raw), '@');
+    if ($nick === '' || !preg_match('/^[A-Za-z0-9_]{1,32}$/', $nick)) continue;
+    if ($main !== '' && strcasecmp($main, $nick) === 0) continue;
+    $dup = false;
+    foreach ($out as $existing) {
+      if (strcasecmp($existing, $nick) === 0) { $dup = true; break; }
+    }
+    if (!$dup) $out[] = $nick;
+    if (count($out) >= 20) break;
+  }
+  return $out;
+}
+/** Основной ник + все дополнительные юзернеймы. */
+function acc_all_nicks(array $acc): array {
+  $out = [];
+  $main = trim((string)($acc['nick'] ?? ''));
+  if ($main !== '') $out[] = $main;
+  foreach (acc_extra_nicks($acc) as $nick) $out[] = $nick;
+  return $out;
+}
+function acc_has_nick(array $acc, string $nick): bool {
+  $nick = ltrim(trim($nick), '@');
+  if ($nick === '') return false;
+  foreach (acc_all_nicks($acc) as $item) {
+    if (strcasecmp($item, $nick) === 0) return true;
+  }
+  return false;
+}
+function acc_nick_taken(array $all, string $nick, string $exceptNum = ''): bool {
+  foreach ($all as $num => $acc) {
+    if ($exceptNum !== '' && (string)$num === $exceptNum) continue;
+    if (is_array($acc) && acc_has_nick($acc, $nick)) return true;
+  }
+  return false;
+}
+/** Добавить дополнительный юз на аккаунт, сохранив основной ник. */
+function acc_add_nick(array $acc, string $nick): array {
+  $nick = ltrim(trim($nick), '@');
+  $extra = acc_extra_nicks($acc);
+  if ($nick !== '' && !acc_has_nick($acc, $nick)) $extra[] = $nick;
+  if ($extra) $acc['nicks'] = array_values($extra);
+  else unset($acc['nicks']);
+  return $acc;
+}
+/** Сменить основной ник; если он был доп. юзернеймом — убрать из списка. */
+function acc_set_primary_nick(array $acc, string $nick): array {
+  $nick = ltrim(trim($nick), '@');
+  $extra = [];
+  foreach (acc_extra_nicks($acc) as $item) {
+    if (strcasecmp($item, $nick) !== 0) $extra[] = $item;
+  }
+  $acc['nick'] = $nick;
+  if ($extra) $acc['nicks'] = array_values($extra);
+  else unset($acc['nicks']);
+  return $acc;
+}
 function add_grams(array $acc, int $delta): int {
   $bal = max(0, (int)($acc['bal'] ?? 0) + $delta);
   return $bal;
@@ -679,9 +744,10 @@ function acc_by_num(string $num): ?array {
   return isset($a[$num]) ? $a[$num] : null;
 }
 function acc_by_nick(string $nick): ?array {
-  $nick = strtolower(trim($nick));
+  $nick = ltrim(trim($nick), '@');
+  if ($nick === '') return null;
   foreach (accounts() as $acc) {
-    if (strtolower((string)($acc['nick'] ?? '')) === $nick) return $acc;
+    if (is_array($acc) && acc_has_nick($acc, $nick)) return $acc;
   }
   return null;
 }
@@ -731,6 +797,10 @@ function acc_by_pid(string $pid): ?array {
     if (account_id($acc) === $pid || pid_for((string)($acc['nick'] ?? '')) === $pid) return $acc;
   }
   return null;
+}
+/** Основной ник аккаунта в нижнем регистре — ключ подарков и чатов. */
+function acc_primary_nick(array $acc): string {
+  return strtolower(trim((string)($acc['nick'] ?? '')));
 }
 /** Поиск по Telegram ID, номеру, Palagram ID или нику. */
 function acc_by_any(string $value): ?array {
@@ -1161,9 +1231,14 @@ function send_code_message(array $acc, bool $force = false): array {
 function account_card(array $acc): string {
   $status = !empty($acc['blocked']) ? '🚫 заблокирован' : '✅ активен';
   $prem = !empty($acc['premium']) ? ' · ★ Premium' : '';
+  $nicks = acc_all_nicks($acc);
+  $nicksLine = count($nicks) > 1
+    ? 'Юзернеймы: ' . implode(', ', array_map(static fn(string $n): string => '@' . $n, $nicks)) . "\n"
+    : '';
   return "👤 Ваш аккаунт Palagram\n\n"
     . 'Номер: ' . fmt_num((string)$acc['num']) . "\n"
     . 'Ник: @' . $acc['nick'] . "\n"
+    . $nicksLine
     . 'ID: ' . account_id($acc) . "\n"
     . 'Имя: ' . $acc['name'] . "\n"
     . 'Баланс: ' . fmt_grams((int)($acc['bal'] ?? 0)) . "\n"
@@ -1279,30 +1354,34 @@ function bot_buy_nick(string $chat, string $value): void {
   $h = lock();
   $all = accounts();
   if (!isset($all[$num])) { unlock($h); bot_send($chat, 'Аккаунт не найден.'); return; }
-  foreach ($all as $k => $o) {
-    if ((string)$k !== $num && strtolower((string)($o['nick'] ?? '')) === $key) {
-      unlock($h);
-      bot_send($chat, 'Этот ник уже занят.');
-      return;
-    }
+  if (acc_has_nick($all[$num], $value)) {
+    unlock($h);
+    bot_send($chat, 'Этот юзернейм уже есть на вашем аккаунте.');
+    return;
+  }
+  if (acc_nick_taken($all, $value, $num)) {
+    unlock($h);
+    bot_send($chat, 'Этот ник уже занят.');
+    return;
+  }
+  if (count(acc_extra_nicks($all[$num])) >= 20) {
+    unlock($h);
+    bot_send($chat, 'На аккаунте уже слишком много юзернеймов.');
+    return;
   }
   $oldNick = (string)($all[$num]['nick'] ?? '');
-  $all[$num]['nick'] = $value;
+  $all[$num] = acc_add_nick($all[$num], $value);
   $all[$num]['bal'] = max(0, (int)($all[$num]['bal'] ?? 0) - $price);
   save_accounts($all);
   $a = $all[$num];
   unlock($h);
-  $l['nicks'][$key]['owner'] = $value;
+  $l['nicks'][$key]['owner'] = (string)($a['nick'] ?? '');
   $l['nicks'][$key]['owner_id'] = account_id($a);
   $l['nicks'][$key]['granted'] = now();
   save_lots($l);
   fb_sync_account($a);
-  if ($oldNick !== '' && strcasecmp($oldNick, $value) !== 0) {
-    fb_delete_user($oldNick);
-    fb_purge_chats($oldNick);
-  }
-  ev('buy_nick', $num, '@' . $oldNick . ' → @' . $value . ' за ' . fmt_grams($price));
-  bot_send($chat, "✅ Юзернейм куплен: @{$value}\nБаланс: " . fmt_grams((int)$a['bal']), mainKeyboard());
+  ev('buy_nick', $num, '@' . $value . ' → @' . $oldNick . ' за ' . fmt_grams($price));
+  bot_send($chat, "✅ Юзернейм добавлен: @{$value}\nОсновной ник: @{$oldNick}\nБаланс: " . fmt_grams((int)$a['bal']), mainKeyboard());
 }
 
 function bot_send(string $chat, string $text, ?array $kb = null): void {
@@ -1394,7 +1473,7 @@ function handle_message(array $m): void {
       $oldNick = (string)($acc['nick'] ?? '');
       $h = lock();
       $all = accounts();
-      $all[(string)$acc['num']]['nick'] = $nick;
+      $all[(string)$acc['num']] = acc_set_primary_nick($all[(string)$acc['num']], $nick);
       save_accounts($all);
       $updated = $all[(string)$acc['num']];
       unlock($h);
@@ -1470,7 +1549,7 @@ function handle_message(array $m): void {
     $oldNick = (string)($acc['nick'] ?? '');
     $h = lock();
     $all = accounts();
-    $all[(string)$acc['num']]['nick'] = $nick;
+    $all[(string)$acc['num']] = acc_set_primary_nick($all[(string)$acc['num']], $nick);
     save_accounts($all);
     $updated = $all[(string)$acc['num']];
     unlock($h);
@@ -1845,6 +1924,7 @@ function public_acc(array $a): array {
     'num' => (string)($a['num'] ?? ''),
     'pid' => account_id($a),
     'nick' => $nick,
+    'nicks' => acc_extra_nicks($a),
     'name' => (string)($a['name'] ?? ''),
     'username' => (string)($a['username'] ?? ''),
     'country' => (string)($a['country'] ?? ''),
@@ -2003,6 +2083,7 @@ if ($a === 'account') {
     'account' => [
       'num' => (string)($acc['num'] ?? ''),
       'nick' => (string)($acc['nick'] ?? ''),
+      'nicks' => acc_extra_nicks($acc),
       'pid' => account_id($acc),
       'bal' => (int)($acc['bal'] ?? 0),
       'premium' => (bool)($acc['premium'] ?? false),
@@ -2026,6 +2107,7 @@ if ($a === 'users') {
     $list[] = [
       'num' => (string)($acc['num'] ?? ''),
       'nick' => $nick,
+      'nicks' => acc_extra_nicks($acc),
       'name' => (string)($acc['name'] ?? ''),
       'pid' => account_id($acc),
       'rank' => (int)($acc['rank'] ?? 0),
@@ -2096,13 +2178,9 @@ if ($a === 'profile') {
   if (isset($in['nick'])) {
     $nick = ltrim(trim((string)$in['nick']), '@');
     if (!valid_nick($nick, $oldNick)) { unlock($h); fail('nick'); }
-    foreach ($all as $key => $other) {
-      if ((string)$key !== $num && strcasecmp((string)($other['nick'] ?? ''), $nick) === 0) {
-        unlock($h);
-        fail('nick_busy');
-      }
-    }
-    $updated['nick'] = $nick;
+    if (acc_nick_taken($all, $nick, $num)) { unlock($h); fail('nick_busy'); }
+    if (strcasecmp($nick, $oldNick) !== 0) $updated = acc_set_primary_nick($updated, $nick);
+    else $updated = acc_set_primary_nick($updated, $oldNick);
   }
   if (isset($in['name'])) {
     $name = trim((string)$in['name']);
@@ -2459,12 +2537,14 @@ if ($a === 'gift_give') {
   if (!empty($current['deleted'])) { unlock($h); fail('deleted'); }
   $nick = strtolower(trim((string)($current['nick'] ?? '')));
   if ($nick === '') { unlock($h); fail('auth'); }
-  if ($to === $nick) { unlock($h); fail('self'); }
   $target = acc_by_nick($to);
   if (!$target || !empty($target['deleted']) || !empty($target['blocked'])) {
     unlock($h);
     fail('user');
   }
+  if ((string)($target['num'] ?? '') === $num) { unlock($h); fail('self'); }
+  $to = acc_primary_nick($target);
+  if ($to === '') { unlock($h); fail('user'); }
 
   $claimKey = gift_claim_key_param($in, $gid);
   $srcPath = 'gift_claims/' . $nick . '/' . $claimKey;
@@ -2838,14 +2918,13 @@ if ($a === 'admin_users') {
   if ($q !== '') {
     $ql = function_exists('mb_strtolower') ? mb_strtolower($q) : strtolower($q);
     $all = array_values(array_filter($all, function ($acc) use ($ql) {
-      $hay = mb_strtolower(implode(' ', [
+      $hay = mb_strtolower(implode(' ', array_merge([
         (string)($acc['num'] ?? ''),
         (string)($acc['chat'] ?? ''),
         account_id($acc),
-        (string)($acc['nick'] ?? ''),
         (string)($acc['name'] ?? ''),
         (string)($acc['username'] ?? ''),
-      ]));
+      ], acc_all_nicks($acc))));
       return str_contains($hay, $ql);
     }));
   }
@@ -2969,28 +3048,56 @@ if ($a === 'admin_issue_nick') {
   $h = lock();
   $all = accounts();
   if (!isset($all[$old])) { unlock($h); fail('not_found'); }
-  if (strtolower((string)($all[$old]['nick'] ?? '')) === strtolower($nick)) {
+  if (acc_has_nick($all[$old], $nick)) {
     $same = $all[$old];
     unlock($h);
     out(['ok' => true, 'user' => admin_acc($same), 'same' => true, 'currency' => $CURRENCY]);
   }
-  foreach ($all as $k => $o) {
-    if ((string)$k !== $old && strtolower((string)($o['nick'] ?? '')) === strtolower($nick)) {
-      unlock($h);
-      fail('nick_busy');
-    }
+  if (acc_nick_taken($all, $nick, $old)) {
+    unlock($h);
+    fail('nick_busy');
   }
-  $oldNick = (string)($all[$old]['nick'] ?? '');
-  $all[$old]['nick'] = $nick;
+  if (count(acc_extra_nicks($all[$old])) >= 20) {
+    unlock($h);
+    fail('nick_limit');
+  }
+  $all[$old] = acc_add_nick($all[$old], $nick);
   save_accounts($all);
   unlock($h);
   $acc = $all[$old];
   fb_sync_account($acc);
-  if ($oldNick !== '' && strcasecmp($oldNick, $nick) !== 0) {
-    fb_delete_user($oldNick);
-    fb_purge_chats($oldNick);
+  ev('nick', $old, 'выдан юз @' . $nick . ' → @' . (string)($acc['nick'] ?? '') . ' · ID ' . account_id($acc));
+  out(['ok' => true, 'user' => admin_acc($acc), 'currency' => $CURRENCY]);
+}
+
+if ($a === 'admin_remove_nick') {
+  $acc = acc_by_admin_target($in);
+  if (!$acc) fail('not_found');
+  if (!empty($acc['deleted'])) fail('deleted');
+  $nick = ltrim(trim((string)($in['nick'] ?? ($in['value'] ?? ''))), '@');
+  if ($nick === '') fail('nick');
+  $old = (string)$acc['num'];
+  $h = lock();
+  $all = accounts();
+  if (!isset($all[$old])) { unlock($h); fail('not_found'); }
+  if (strcasecmp((string)($all[$old]['nick'] ?? ''), $nick) === 0) {
+    unlock($h);
+    fail('nick_primary');
   }
-  ev('nick', $old, 'выдан ник @' . $nick . ' · ID ' . account_id($acc));
+  $extra = [];
+  $removed = false;
+  foreach (acc_extra_nicks($all[$old]) as $item) {
+    if (strcasecmp($item, $nick) === 0) { $removed = true; continue; }
+    $extra[] = $item;
+  }
+  if (!$removed) { unlock($h); fail('not_found'); }
+  if ($extra) $all[$old]['nicks'] = array_values($extra);
+  else unset($all[$old]['nicks']);
+  save_accounts($all);
+  unlock($h);
+  $acc = $all[$old];
+  fb_sync_account($acc);
+  ev('nick', $old, 'снят юз @' . $nick . ' · остался @' . (string)($acc['nick'] ?? ''));
   out(['ok' => true, 'user' => admin_acc($acc), 'currency' => $CURRENCY]);
 }
 
@@ -3119,14 +3226,15 @@ if ($a === 'admin_lot_grant') {
   $all = accounts();
   if (!isset($all[$num])) { unlock($h); fail('not_found'); }
   if ($kind === 'nick') {
-    foreach ($all as $k => $o) {
-      if ((string)$k !== $num && strtolower((string)($o['nick'] ?? '')) === $value) {
-        unlock($h);
-        fail('nick_busy');
-      }
+    if (acc_nick_taken($all, $value, $num)) {
+      unlock($h);
+      fail('nick_busy');
     }
-    $oldNick = (string)($all[$num]['nick'] ?? '');
-    $all[$num]['nick'] = $value;
+    if (!acc_has_nick($all[$num], $value) && count(acc_extra_nicks($all[$num])) >= 20) {
+      unlock($h);
+      fail('nick_limit');
+    }
+    $all[$num] = acc_add_nick($all[$num], $value);
   } else {
     if ($num !== $value && isset($all[$value])) { unlock($h); fail('num_busy'); }
     $oldNum = $num;
@@ -3159,11 +3267,7 @@ if ($a === 'admin_lot_grant') {
   }
   save_lots($l);
   fb_sync_account($updated);
-  if ($kind === 'nick' && !empty($oldNick) && strcasecmp((string)$oldNick, (string)$updated['nick']) !== 0) {
-    fb_delete_user((string)$oldNick);
-    fb_purge_chats((string)$oldNick);
-  }
-  ev('lot_grant', $num, ($kind === 'nick' ? '@' . $value : fmt_num($value)) . ' → @' . $updated['nick']);
+  ev('lot_grant', $num, ($kind === 'nick' ? '@' . $value . ' → @' . (string)$updated['nick'] : fmt_num($value) . ' → @' . (string)$updated['nick']));
   out(['ok' => true, 'user' => admin_acc($updated), 'lots' => lots_public(), 'currency' => $CURRENCY]);
 }
 
@@ -3240,13 +3344,11 @@ if ($a === 'admin_update') {
   if (isset($in['nick'])) {
     $nick = ltrim(trim((string)$in['nick']), '@');
     if (!valid_admin_nick($nick)) { unlock($h); fail('nick'); }
-    foreach ($all as $k => $o) {
-      if ((string)$k !== $num && strtolower((string)($o['nick'] ?? '')) === strtolower($nick)) {
-        unlock($h);
-        fail('nick_busy');
-      }
+    if (acc_nick_taken($all, $nick, $num)) {
+      unlock($h);
+      fail('nick_busy');
     }
-    $all[$num]['nick'] = $nick;
+    $all[$num] = acc_set_primary_nick($all[$num], $nick);
   }
   if (isset($in['name'])) {
     $name = trim((string)$in['name']);
