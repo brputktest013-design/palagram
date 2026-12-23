@@ -156,6 +156,7 @@ textarea.fld{resize:vertical;min-height:92px}
 .vhx{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:999px;background:var(--c,#4db8ff);color:#fff;font-style:normal;font-size:11px;font-weight:800;vertical-align:middle;flex:none;box-shadow:inset 0 1px 0 rgba(255,255,255,.35)}
 .vchk{display:flex;align-items:center;gap:6px;padding:7px 10px;border-radius:12px;background:rgba(255,255,255,.055);font-size:12px;font-weight:600}
 .vchk .vhx{width:18px;height:18px;font-size:9px}
+.vchk .lvimg{width:18px;height:18px}
 .vchk input{accent-color:#b98cff;margin:0}
 .avatar.del{background:linear-gradient(150deg,#4a4a4e,#26262a);color:#9a9aa0}
 </style>
@@ -466,6 +467,35 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
   }
 
   let verifImageFile = null;
+  let verifEditingId = null;
+  let verifEditingImage = '';
+
+  function refreshVerifImageUi(src, label, btnText) {
+    const preview = $('#verifImgPreview');
+    const btn = $('#verifImgBtn');
+    if (src) {
+      $('#verifImgThumb').src = src;
+      $('#verifImgName').textContent = label || '';
+      if (preview) preview.style.display = 'flex';
+      if (btn) btn.textContent = btnText || '📷 Заменено';
+    } else {
+      if (preview) preview.style.display = 'none';
+      if (btn) btn.textContent = '📷 Картинка';
+    }
+  }
+
+  function resetVerifForm() {
+    verifEditingId = null;
+    verifEditingImage = '';
+    verifImageFile = null;
+    const name = $('#verifName'); if (name) name.value = '';
+    const icon = $('#verifIcon'); if (icon) icon.value = '✓';
+    const color = $('#verifColor'); if (color) color.value = '#4db8ff';
+    refreshVerifImageUi('', '', '');
+    const add = $('#verifAdd'); if (add) add.textContent = 'Создать';
+    const cancel = $('#verifCancel'); if (cancel) cancel.style.display = 'none';
+    const inp = $('#verifImage'); if (inp) inp.value = '';
+  }
 
   function onVerifImageSelected(files) {
     const file = files && files[0];
@@ -487,10 +517,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
         let dataUrl = canvas.toDataURL('image/webp', 0.9);
         if (!/^data:image\/webp/i.test(dataUrl)) dataUrl = canvas.toDataURL('image/png');
         verifImageFile = dataUrl;
-        $('#verifImgThumb').src = dataUrl;
-        $('#verifImgName').textContent = file.name;
-        $('#verifImgPreview').style.display = 'flex';
-        $('#verifImgBtn').textContent = '📷 Заменено';
+        refreshVerifImageUi(dataUrl, file.name, '📷 Заменено');
       } catch (e) {
         toast('Не удалось обработать картинку');
       } finally {
@@ -508,8 +535,9 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
 
   function clearVerifImage() {
     verifImageFile = null;
-    $('#verifImgPreview').style.display = 'none';
-    $('#verifImgBtn').textContent = '📷 Картинка';
+    // При редактировании «Убрать» удаляет и ранее загруженную картинку.
+    if (verifEditingId) verifEditingImage = '';
+    refreshVerifImageUi('', '', '');
   }
 
   async function uploadVerifImage(dataUrl, name) {
@@ -521,27 +549,32 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
   async function addVerification() {
     const name = ($('#verifName').value || '').trim();
     if (!name) return toast('Введите название значка');
+    const editing = verifEditingId;
+    const existing = editing ? verifs().find(x => x.id === editing) : null;
     const payload = {
       name,
       icon: ($('#verifIcon').value || '').trim() || '✓',
       color: $('#verifColor').value || '#4db8ff',
-      live: true,
+      live: existing ? !!existing.live : true,
     };
+    if (editing) payload.id = editing;
+    let image = '';
     if (verifImageFile) {
       try {
-        const url = await uploadVerifImage(verifImageFile, name);
-        payload.image = url;
+        image = await uploadVerifImage(verifImageFile, name);
       } catch (e) {
         return toast('Не удалось загрузить картинку: ' + e.message);
       }
+    } else if (editing) {
+      image = verifEditingImage || '';
     }
+    if (image || editing) payload.image = image;
     try {
       const j = await api('admin_verif_save', payload);
       verifState = j.verifications || verifState;
       renderVerifications();
-      $('#verifName').value = '';
-      clearVerifImage();
-      toast('Значок создан — появится в Palagram');
+      resetVerifForm();
+      toast(editing ? 'Значок обновлён' : 'Значок создан — появится в Palagram');
     } catch (e) { toast(e.message); }
   }
 
@@ -559,28 +592,24 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     } catch (e) { toast(e.message); }
   }
 
-  async function editVerification(id) {
+  function editVerification(id) {
     const v = verifs().find(x => x.id === id);
     if (!v) return;
-    const name = prompt('Название значка', v.name);
-    if (name === null) return;
-    const icon = prompt('Эмодзи или символ', v.icon || '✓');
-    if (icon === null) return;
-    const color = prompt('Цвет в HEX', v.color || '#4db8ff');
-    if (color === null) return;
-    try {
-      const j = await api('admin_verif_save', {
-        id,
-        name: name.trim() || v.name,
-        icon: icon.trim() || '✓',
-        color: color.trim() || '#4db8ff',
-        image: v.image || '',
-        live: v.live,
-      });
-      verifState = j.verifications || verifState;
-      renderVerifications();
-      toast('Значок обновлён');
-    } catch (e) { toast(e.message); }
+    verifEditingId = v.id;
+    verifEditingImage = v.image || '';
+    verifImageFile = null;
+    const nameEl = $('#verifName');
+    const iconEl = $('#verifIcon');
+    const colorEl = $('#verifColor');
+    if (nameEl) nameEl.value = v.name || '';
+    if (iconEl) iconEl.value = v.icon || '✓';
+    if (colorEl) colorEl.value = /^#[0-9a-fA-F]{6}$/.test(v.color || '') ? v.color : '#4db8ff';
+    if (verifEditingImage) refreshVerifImageUi(verifEditingImage, 'Текущая картинка', '📷 Заменить');
+    else refreshVerifImageUi('', '', '');
+    const add = $('#verifAdd'); if (add) add.textContent = 'Сохранить';
+    const cancel = $('#verifCancel'); if (cancel) cancel.style.display = '';
+    if (nameEl && nameEl.scrollIntoView) nameEl.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    if (nameEl && nameEl.focus) nameEl.focus();
   }
 
   async function deleteVerification(id) {
@@ -591,6 +620,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
       const j = await api('admin_verif_delete', { id });
       verifState = j.verifications || [];
       renderVerifications();
+      if (verifEditingId === id) resetVerifForm();
       toast('Значок удалён');
       await loadUsers();
     } catch (e) { toast(e.message); }
@@ -1791,7 +1821,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
             </div>
             <div class="card glass" style="margin-top:14px">
               <h2>Верификации</h2>
-              <div class="sub">Значок создаётся здесь и сразу появляется в Palagram — без пересборки приложения. Выдача — в карточке аккаунта. Можно загрузить свою картинку вместо эмодзи.</div>
+              <div class="sub">Значок создаётся здесь и сразу появляется в Palagram — без пересборки приложения. Выдача — в карточке аккаунта. Можно загрузить свою картинку вместо эмодзи, а в «Изменить» — заменить её.</div>
               <div class="row" style="margin-bottom:10px">
                 <input class="fld" id="verifIcon" maxlength="8" value="✓" style="width:58px;text-align:center;padding:10px" title="Эмодзи/символ (используется если нет картинки)">
                 <input class="fld" id="verifName" placeholder="Название, например «Проверенный»" maxlength="40" style="flex:1;min-width:150px;padding:10px">
@@ -1799,6 +1829,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
                 <input type="file" id="verifImage" accept="image/*" style="display:none">
                 <button class="btn sm" id="verifImgBtn" type="button">📷 Картинка</button>
                 <button class="btn sm" id="verifAdd">Создать</button>
+                <button class="btn ghost sm" id="verifCancel" type="button" style="display:none">Отмена</button>
               </div>
               <div id="verifImgPreview" class="row" style="margin:8px 0;display:none;align-items:center;gap:8px">
                 <img id="verifImgThumb" style="width:48px;height:48px;border-radius:10px;object-fit:cover;border:1px solid rgba(255,255,255,.15)">
@@ -1875,6 +1906,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
     $('#newUserCreate').onclick = createIssuedUser;
     $('#lotAdd').onclick = addLot;
     $('#verifAdd').onclick = addVerification;
+    $('#verifCancel').onclick = resetVerifForm;
     $('#verifImgBtn').onclick = () => $('#verifImage').click();
     $('#verifImage').onchange = (e) => onVerifImageSelected(e.target.files);
     $('#verifImgClear').onclick = clearVerifImage;
@@ -2173,7 +2205,7 @@ const TG_BG_LISTS = {"algorithm_cup":[1,2,3,4],"artisan_brick":[1,2,3,4],"astral
       ? `<b>@${esc(u.nick)}</b>${aliasesInline ? ' · ' + aliasesInline : ''}`
       : (aliasesInline || '—');
     const selectedVf = Array.isArray(u.vf) ? u.vf : [];
-    const verifBoxes = verifs().map(v => `<label class="vchk"><input type="checkbox" data-vf="${esc(v.id)}" ${selectedVf.includes(v.id) ? 'checked' : ''}><i class="vhx" style="--c:${esc(v.color || '#4db8ff')}">${esc(v.icon || '✓')}</i>${esc(v.name)}</label>`).join('');
+    const verifBoxes = verifs().map(v => `<label class="vchk"><input type="checkbox" data-vf="${esc(v.id)}" ${selectedVf.includes(v.id) ? 'checked' : ''}>${v.image ? `<img class="lvimg" src="${esc(v.image)}" alt="">` : `<i class="vhx" style="--c:${esc(v.color || '#4db8ff')}">${esc(v.icon || '✓')}</i>`}${esc(v.name)}</label>`).join('');
     const codeLine = currentCode && currentCode.active
       ? `Код активен до ${new Date(currentCode.until * 1000).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`
       : 'Активного кода нет';

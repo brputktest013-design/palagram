@@ -2113,6 +2113,59 @@ fn user_marks(
     marks.collect_view().into_any()
 }
 
+/// Значок верификации поверх аватара: фото из админки, иначе эмодзи/галочка.
+fn avatar_verification_mark(user: Option<&User>, state: &AppState) -> AnyView {
+    let Some(user) = user else {
+        return ().into_any();
+    };
+    if user.del {
+        return ().into_any();
+    }
+    for id in &user.vf {
+        let Some(verification) = state.verifications.get(id) else {
+            continue;
+        };
+        if !verification.live {
+            continue;
+        }
+        let title = if verification.name.trim().is_empty() {
+            "Верификация".to_string()
+        } else {
+            verification.name.trim().to_string()
+        };
+        let image = verification.image.trim();
+        if !image.is_empty() {
+            return view! {
+                <span class="av-vf" title=title>
+                    <img src=image.to_string() alt=""/>
+                </span>
+            }
+            .into_any();
+        }
+        let color = if verification.color.trim().is_empty() {
+            "#4db8ff".to_string()
+        } else {
+            verification.color.trim().to_string()
+        };
+        let glyph = if verification.icon.trim().is_empty() {
+            "✓".to_string()
+        } else {
+            verification.icon.trim().to_string()
+        };
+        return view! {
+            <span class="av-vf" style=format!("--c:{color}") title=title>
+                {glyph}
+            </span>
+        }
+        .into_any();
+    }
+    if user.ver {
+        return view! { <span class="av-vf" style="--c:#4db8ff" title="Верифицирован">"✓"</span> }
+            .into_any();
+    }
+    ().into_any()
+}
+
 fn rich_text(text: &str) -> AnyView {
     let mut nodes: Vec<AnyView> = Vec::new();
     for (index, word) in text.split(' ').enumerate() {
@@ -3620,6 +3673,126 @@ fn PeoplePage() -> impl IntoView {
 
 /* ------------------------------ profile ----------------------------- */
 
+/// Плавно сворачивает обложку профиля при прокрутке.
+/// Работает без CSS scroll-driven animations, чтобы эффект был и в Android WebView.
+fn attach_cover_scroll(root: NodeRef<leptos::html::Div>) {
+    let state = send_wrapper::SendWrapper::new(std::rc::Rc::new(RefCell::new(
+        None::<(web_sys::Element, Closure<dyn FnMut(web_sys::Event)>)>,
+    )));
+    let state_effect = state.clone();
+    Effect::new(move |_| {
+        if let Some((scroller, listener)) = state_effect.borrow_mut().take() {
+            let _ = scroller.remove_event_listener_with_callback(
+                "scroll",
+                listener.as_ref().unchecked_ref(),
+            );
+        }
+        let Some(host) = root.get() else {
+            return;
+        };
+        let host: web_sys::Element = host.into();
+        let Ok(Some(cov)) = host.query_selector(".cov") else {
+            return;
+        };
+        let fade = host.query_selector(".cov .fade").ok().flatten();
+        let mut scroller = None;
+        let mut current = host.parent_element();
+        while let Some(node) = current {
+            let classes = node.get_attribute("class").unwrap_or_default();
+            if classes
+                .split_whitespace()
+                .any(|part| part == "pg" || part == "mod")
+            {
+                scroller = Some(node);
+                break;
+            }
+            current = node.parent_element();
+        }
+        let Some(scroller) = scroller else {
+            return;
+        };
+        let existing = cov.get_attribute("class").unwrap_or_default();
+        if !existing.split_whitespace().any(|part| part == "bn-ready") {
+            let _ = cov.set_attribute("class", format!("{existing} bn-ready").trim());
+        }
+        let scroller_evt = scroller.clone();
+        let cov_evt = cov.clone();
+        let fade_evt = fade.clone();
+        let listener = Closure::<dyn FnMut(web_sys::Event)>::new(move |_event| {
+            let top = scroller_evt.scroll_top() as f64;
+            let progress = (top / 230.0).clamp(0.0, 1.0);
+            let points: [(f64, f64, f64, f64, f64); 11] = [
+                (0.0, 0.0, 0.0, 0.0, 1.0),
+                (0.1, 0.0, 10.0, 5.0, 1.0),
+                (0.2, 1.8, 20.0, 15.0, 1.0),
+                (0.3, 5.8, 30.0, 29.0, 1.0),
+                (0.4, 10.9, 40.0, 39.0, 1.0),
+                (0.5, 16.5, 50.0, 44.0, 0.97),
+                (0.6, 21.4, 60.0, 44.0, 0.78),
+                (0.7, 24.9, 70.0, 44.0, 0.5),
+                (0.8, 26.0, 80.0, 44.0, 0.22),
+                (0.9, 26.0, 90.0, 44.0, 0.03),
+                (1.0, 26.0, 100.0, 44.0, 0.0),
+            ];
+            let mut side = 26.0;
+            let mut bottom = 100.0;
+            let mut radius = 44.0;
+            let mut opacity = 0.0;
+            for pair in points.windows(2) {
+                let (p0, s0, b0, r0, o0) = pair[0];
+                let (p1, s1, b1, r1, o1) = pair[1];
+                if progress <= p1 || p1 >= 1.0 {
+                    let span = (p1 - p0).max(1e-6);
+                    let t = ((progress - p0) / span).clamp(0.0, 1.0);
+                    side = s0 + (s1 - s0) * t;
+                    bottom = b0 + (b1 - b0) * t;
+                    radius = r0 + (r1 - r0) * t;
+                    opacity = o0 + (o1 - o0) * t;
+                    break;
+                }
+            }
+            if let Some(style) = cov_evt
+                .dyn_ref::<web_sys::HtmlElement>()
+                .map(|element| element.style())
+            {
+                let _ = style.set_property(
+                    "clip-path",
+                    &format!(
+                        "inset(0px {side:.2}% {bottom:.2}% {side:.2}% round 0px 0px {radius:.1}px {radius:.1}px)"
+                    ),
+                );
+                let _ = style.set_property("opacity", &format!("{opacity:.3}"));
+            }
+            if let Some(fade) = fade_evt.as_ref() {
+                if let Some(style) = fade
+                    .dyn_ref::<web_sys::HtmlElement>()
+                    .map(|element| element.style())
+                {
+                    let _ = style.set_property(
+                        "transform",
+                        &format!("translate3d(0, {:.1}px, 0)", -top),
+                    );
+                }
+            }
+        });
+        let _ = scroller.add_event_listener_with_callback(
+            "scroll",
+            listener.as_ref().unchecked_ref(),
+        );
+        let call: &js_sys::Function = listener.as_ref().unchecked_ref();
+        let _ = call.call0(&JsValue::NULL);
+        *state_effect.borrow_mut() = Some((scroller, listener));
+    });
+    on_cleanup(move || {
+        if let Some((scroller, listener)) = state.borrow_mut().take() {
+            let _ = scroller.remove_event_listener_with_callback(
+                "scroll",
+                listener.as_ref().unchecked_ref(),
+            );
+        }
+    });
+}
+
 #[component]
 fn ProfilePage() -> impl IntoView {
     let ctx = expect_context::<Ctx>();
@@ -3634,10 +3807,20 @@ fn ProfilePage() -> impl IntoView {
 #[component]
 fn ProfileBody(me: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
+    let profile_root = NodeRef::<leptos::html::Div>::new();
+    attach_cover_scroll(profile_root);
     let user = ctx
         .state
         .with(|s| s.users.get(&me).cloned())
         .unwrap_or_default();
+    let verifications: Vec<Verification> = ctx.state.with(|s| {
+        user.vf
+            .iter()
+            .filter_map(|id| s.verifications.get(id).cloned())
+            .filter(|verification| verification.live)
+            .collect()
+    });
+    let avatar_mark = ctx.state.with(|s| avatar_verification_mark(Some(&user), s));
     let followers = ctx
         .state
         .with(|s| s.users.values().filter(|u| u.fol.contains(&me)).count());
@@ -3691,7 +3874,7 @@ fn ProfileBody(me: String) -> impl IntoView {
     };
 
     view! {
-        <div class="profile">
+        <div class="profile" node_ref=profile_root>
             <div class=cover_class style=cover_style>
                 {if show_banner {
                     view! {
@@ -3719,7 +3902,11 @@ fn ProfileBody(me: String) -> impl IntoView {
                 </button>
             </div>
             <div class="pav">
-                <div class="pavr"><i class="ringg"></i><Ava name=own.clone() size=100/></div>
+                <div class="pavr">
+                    <i class="ringg"></i>
+                    <Ava name=own.clone() size=100/>
+                    {avatar_mark}
+                </div>
                 {if is_online(&user) {
                     view! { <i class="dot"></i> }.into_any()
                 } else {
@@ -3879,7 +4066,41 @@ fn ProfileBody(me: String) -> impl IntoView {
                         } else {
                             ().into_any()
                         }}
-                        {if user.rank == 0 && !user.ver && !user.prem {
+                        {verifications
+                            .iter()
+                            .map(|verification| {
+                                let color = if verification.color.trim().is_empty() {
+                                    "#4db8ff".to_string()
+                                } else {
+                                    verification.color.trim().to_string()
+                                };
+                                let glyph = if verification.icon.trim().is_empty() {
+                                    "✓".to_string()
+                                } else {
+                                    verification.icon.trim().to_string()
+                                };
+                                let title = if verification.name.trim().is_empty() {
+                                    "Верификация".to_string()
+                                } else {
+                                    verification.name.trim().to_string()
+                                };
+                                let image = verification.image.trim().to_string();
+                                let has_image = !image.is_empty();
+                                view! {
+                                    <div class="bi" data-tilt="1">
+                                        <i class="hx" style=format!("--c:{color}")>
+                                            {if has_image {
+                                                view! { <img src=image alt=""/> }.into_any()
+                                            } else {
+                                                glyph.into_any()
+                                            }}
+                                        </i>
+                                        <span>{title}</span>
+                                    </div>
+                                }
+                            })
+                            .collect_view()}
+                        {if user.rank == 0 && !user.ver && !user.prem && verifications.is_empty() {
                             view! { <span class="mut2">"Пока нет значков"</span> }.into_any()
                         } else {
                             ().into_any()
@@ -7564,6 +7785,8 @@ fn GroupProfileModal(name: String) -> impl IntoView {
 #[component]
 fn ProfileModal(name: String) -> impl IntoView {
     let ctx = expect_context::<Ctx>();
+    let cover_root = NodeRef::<leptos::html::Div>::new();
+    attach_cover_scroll(cover_root);
     let name = ctx
         .state
         .with_untracked(|s| s.resolve_nick(&name));
@@ -7573,6 +7796,7 @@ fn ProfileModal(name: String) -> impl IntoView {
         .state
         .with(|s| s.users.get(&name).cloned())
         .unwrap_or_default();
+    let avatar_mark = ctx.state.with(|s| avatar_verification_mark(s.users.get(&name), s));
     let handle = name.clone();
     let handle_copy = name.clone();
     let handles_line = std::iter::once(handle.clone())
@@ -7642,7 +7866,7 @@ fn ProfileModal(name: String) -> impl IntoView {
     };
 
     view! {
-        <div>
+        <div node_ref=cover_root>
             <div class=cover_class style=cover_style>
                 {if show_banner {
                     view! {
@@ -7680,7 +7904,11 @@ fn ProfileModal(name: String) -> impl IntoView {
                 </button>
             </div>
             <div class="pav">
-                <div class="pavr"><i class="ringg"></i><Ava name=name.clone() label=String::new() size=100/></div>
+                <div class="pavr">
+                    <i class="ringg"></i>
+                    <Ava name=name.clone() label=String::new() size=100/>
+                    {avatar_mark}
+                </div>
                 {if online {
                     view! { <i class="dot"></i> }.into_any()
                 } else {
@@ -7972,9 +8200,17 @@ fn ProfileModal(name: String) -> impl IntoView {
                                 } else {
                                     verification.name.trim().to_string()
                                 };
+                                let image = verification.image.trim().to_string();
+                                let has_image = !image.is_empty();
                                 view! {
                                     <div class="bi" data-tilt="1">
-                                        <i class="hx" style=format!("--c:{color}")>{glyph}</i>
+                                        <i class="hx" style=format!("--c:{color}")>
+                                            {if has_image {
+                                                view! { <img src=image alt=""/> }.into_any()
+                                            } else {
+                                                glyph.into_any()
+                                            }}
+                                        </i>
                                         <span>{title}</span>
                                     </div>
                                 }

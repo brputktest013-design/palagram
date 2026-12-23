@@ -3447,7 +3447,10 @@ if ($a === 'admin_verif_delete') {
   if ($id === '' || !isset($catalog[$id])) fail('not_found');
   $name = (string)($catalog[$id]['name'] ?? '');
   $oldFile = (string)($catalog[$id]['image'] ?? '');
-  if ($oldFile !== '') @unlink(__DIR__ . '/verifications/' . $oldFile);
+  if ($oldFile !== '' && preg_match('#/verifications/([A-Za-z0-9_.-]+)$#', $oldFile, $m)) {
+    $oldPath = __DIR__ . '/verifications/' . $m[1];
+    if (is_file($oldPath)) @unlink($oldPath);
+  }
   unset($catalog[$id]);
   save_verifications($catalog);
   $h = lock();

@@ -479,6 +479,18 @@
 .cov.custom {
     background: #000;
 }
+
+/* Плавное сворачивание баннера при прокрутке профиля.
+   Управляется из JS (работает в Android WebView, где нет scroll-driven animations). */
+.cov.bn-ready {
+    position: sticky;
+    top: 0;
+    transform: none !important;
+    will-change: clip-path, opacity;
+}
+.cov.bn-ready .fade {
+    will-change: transform;
+}
 .cov-media {
     position: absolute;
     inset: 0;
@@ -586,6 +598,58 @@
     object-fit: cover;
     display: block;
     border-radius: inherit;
+}
+
+/* Компактные размеры значка-картинки в списке чатов и сообщениях. */
+.ch .vbadge.dyn.img {
+    width: 16px;
+    height: 16px;
+}
+
+.sn .vbadge {
+    margin-left: 4px;
+    vertical-align: -2px;
+}
+
+.sn .vbadge.dyn.img {
+    width: 17px;
+    height: 17px;
+    vertical-align: -4px;
+}
+
+/* Значок верификации поверх аватара в профиле. */
+.pavr .av-vf {
+    position: absolute;
+    left: 2px;
+    bottom: 4px;
+    z-index: 3;
+    width: 32px;
+    height: 32px;
+    border-radius: 50%;
+    border: 3px solid #000;
+    background: var(--c, #4db8ff);
+    color: #fff;
+    display: grid;
+    place-items: center;
+    font-size: 15px;
+    font-weight: 700;
+    line-height: 1;
+    overflow: hidden;
+    box-shadow: 0 4px 12px rgba(0, 0, 0, .55);
+}
+.pavr .av-vf img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+}
+
+/* Картинка внутри значка-шестиугольника в карточке профиля. */
+.hx img {
+    display: block;
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
 }
 .hidden {
     display: none !important;

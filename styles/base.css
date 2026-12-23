@@ -974,17 +974,6 @@ background:linear-gradient(160deg,color-mix(in srgb,var(--ac) 85%,#fff),color-mi
 .stkRow input[type=range]{flex:1}
 
 
-@supports (animation-timeline:scroll()){
-.cov{position:sticky!important;top:0;transform:none!important;will-change:clip-path,opacity}
-.cov .fade{will-change:transform}
-@keyframes pgBn{0%{clip-path:inset(0 0% 0% 0% round 0 0 0px 0px)}10%{clip-path:inset(0 0% 10% 0% round 0 0 5px 5px)}20%{clip-path:inset(0 1.8% 20% 1.8% round 0 0 15px 15px)}30%{clip-path:inset(0 5.8% 30% 5.8% round 0 0 29px 29px)}40%{clip-path:inset(0 10.9% 40% 10.9% round 0 0 39px 39px)}50%{clip-path:inset(0 16.5% 50% 16.5% round 0 0 44px 44px)}60%{clip-path:inset(0 21.4% 60% 21.4% round 0 0 44px 44px)}70%{clip-path:inset(0 24.9% 70% 24.9% round 0 0 44px 44px)}80%{clip-path:inset(0 26% 80% 26% round 0 0 44px 44px)}90%{clip-path:inset(0 26% 90% 26% round 0 0 44px 44px)}100%{clip-path:inset(0 26% 100% 26% round 0 0 44px 44px)}}
-@keyframes pgBo{0%{opacity:1}10%{opacity:1}20%{opacity:1}30%{opacity:1}40%{opacity:1}50%{opacity:0.97}60%{opacity:0.78}70%{opacity:0.5}80%{opacity:0.22}90%{opacity:0.03}100%{opacity:0}}
-@keyframes pgBf{to{transform:translateY(calc(var(--bnH,230px)*-1))}}
-.cov{animation:pgBn linear both,pgBo linear both;animation-timeline:scroll(nearest block),scroll(nearest block);animation-range:0px var(--bnH,230px),0px var(--bnH,230px)}
-.cov .fade{animation:pgBf linear both;animation-timeline:scroll(nearest block);animation-range:0px var(--bnH,230px)}
-}
-
-
 :root{--ac:${AC}}
 #login{background:radial-gradient(80% 50% at 50% 0%,rgba(255,255,255,.09),transparent 70%),#000}
 #ev button.main,.evBar{background:${AC}}
