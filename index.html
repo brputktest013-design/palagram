@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta
       name="viewport"
-      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1"
+      content="width=device-width, initial-scale=1, viewport-fit=cover, maximum-scale=1, user-scalable=no"
     />
     <meta name="theme-color" content="#050506" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
@@ -34,6 +34,7 @@
           } catch (e) {}
           var useIOS = forced ? forced === "ios" : isIOS;
           if (useIOS) root.classList.add("ios");
+          if (/PalagramApp\//.test(ua)) root.classList.add("android-app");
           root.setAttribute("data-style", useIOS ? "ios" : "android");
         } catch (e) {}
       })();

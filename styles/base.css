@@ -1176,3 +1176,45 @@ background:radial-gradient(ellipse 38% 26% at 30% 24%,rgba(255,255,255,.55),tran
 .gft-givebox{display:flex;flex-direction:column;gap:8px;margin-top:2px}
 .gft-giveinput{width:100%}
 .gft-givehint{font-size:11.5px;line-height:1.35;color:var(--mut)}
+
+/* Android-приложение (WebView-оболочка): ощущение нативного приложения
+   без браузерных повадок — выделения текста, drag-картинок, скроллбаров
+   и подсветки тапов. Поля ввода остаются редактируемыми как обычно. */
+html.android-app,
+html.android-app body {
+    -webkit-user-select: none;
+    user-select: none;
+    -webkit-touch-callout: none;
+    -webkit-tap-highlight-color: transparent;
+    overscroll-behavior: none;
+}
+html.android-app input,
+html.android-app textarea,
+html.android-app [contenteditable="true"] {
+    -webkit-user-select: text;
+    user-select: text;
+    -webkit-touch-callout: default;
+}
+html.android-app ::-webkit-scrollbar {
+    width: 0;
+    height: 0;
+    display: none;
+}
+html.android-app img {
+    -webkit-user-drag: none;
+    user-select: none;
+    -webkit-user-select: none;
+}
+html.android-app button,
+html.android-app a,
+html.android-app .btn,
+html.android-app .ib,
+html.android-app .pillb,
+html.android-app .pact,
+html.android-app .ch,
+html.android-app .gft-mcard,
+html.android-app .gft-pcard,
+html.android-app .gft-dicon,
+html.android-app .st-row {
+    touch-action: manipulation;
+}
