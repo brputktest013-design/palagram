@@ -731,9 +731,9 @@ fn remove_profile_banner(
 }
 
 thread_local! {
-    /// Готовые data URL баннеров по их публичному адресу.
-    static BANNER_MEDIA: RefCell<HashMap<String, RwSignal<Option<String>>>> =
-        RefCell::new(HashMap::new());
+    /// Готовые data URL баннеров по их публичному адресу. Храним только данные:
+    /// сигналы привязаны к компоненту и уничтожаются вместе с ним.
+    static BANNER_MEDIA: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
 }
 
 fn banner_file_name(url: &str) -> String {
@@ -749,23 +749,17 @@ fn banner_file_name(url: &str) -> String {
     name.to_string()
 }
 
-fn banner_media_signal(url: &str) -> RwSignal<Option<String>> {
-    BANNER_MEDIA.with(|cache| {
-        if let Some(existing) = cache.borrow().get(url) {
-            return *existing;
-        }
-        let signal = RwSignal::new(None);
-        cache.borrow_mut().insert(url.to_string(), signal);
-        signal
-    })
+fn banner_media_get(url: &str) -> Option<String> {
+    BANNER_MEDIA.with(|cache| cache.borrow().get(url).cloned())
 }
 
 fn banner_media_set(url: &str, data: &str) {
-    if url.is_empty() || data.is_empty() {
+    if url.is_empty() {
         return;
     }
-    let signal = banner_media_signal(url);
-    signal.set(Some(data.to_string()));
+    BANNER_MEDIA.with(|cache| {
+        cache.borrow_mut().insert(url.to_string(), data.to_string());
+    });
 }
 
 fn banner_media_forget(url: &str) {
@@ -803,21 +797,29 @@ async fn load_banner_media(url: &str) -> Result<String, String> {
 /// Фон шапки профиля: фото или видео из баннера пользователя.
 #[component]
 fn BannerMedia(banner: String, banner_type: String) -> impl IntoView {
-    let src = banner_media_signal(&banner);
+    let src = RwSignal::new(banner_media_get(&banner));
     if src.get_untracked().is_none() {
         let url = banner.clone();
         spawn_local(async move {
-            match load_banner_media(&url).await {
-                Ok(data) => src.set(Some(data)),
+            let value = match load_banner_media(&url).await {
+                Ok(data) => data,
                 // Файл не найден — остаётся стандартная обложка, без иконки битой картинки.
-                Err(err) if err == "not_found" => src.set(Some(String::new())),
+                Err(err) if err == "not_found" => String::new(),
                 // Сеть недоступна — пробуем прямой адрес как последний вариант.
-                Err(_) => src.set(Some(url)),
+                Err(_) => url.clone(),
+            };
+            banner_media_set(&url, &value);
+            // Компонент мог исчезнуть, пока шёл запрос: не трогаем удалённый сигнал.
+            if !src.is_disposed() {
+                src.set(Some(value));
             }
         });
     }
     let is_video = banner_type == "video";
     move || {
+        if src.is_disposed() {
+            return ().into_any();
+        }
         let Some(source) = src.get() else {
             return ().into_any();
         };
