@@ -1103,10 +1103,10 @@ fn is_catalog_tg_gift(id: &str) -> bool {
         && !short.chars().all(|ch| ch.is_ascii_digit())
 }
 
-/// Настоящий backdrop Telegram показываем только улучшенному каталожному
-/// подарку (level > 0); кастомные подарки из админки получают фон сразу.
-fn gift_has_real_backdrop(id: &str, level: i64) -> bool {
-    !is_catalog_tg_gift(id) || level > 0
+/// Настоящий backdrop Telegram показываем у всех подарков: и в каталоге,
+/// и в коллекции/профиле, чтобы фон был виден сразу и не зависел от модели.
+fn gift_has_real_backdrop(_id: &str, _level: i64) -> bool {
+    true
 }
 
 fn gift_theme_style_for(id: &str, level: i64, seed: &str) -> String {
@@ -1572,6 +1572,54 @@ fn gift_claim_icon_src(claim: &GiftClaim) -> String {
         return claim.img.clone();
     }
     gift_base_img(&claim.id).unwrap_or_default()
+}
+
+/// Оттенок (0–360) для hex-цвета фона подарка.
+fn hex_hue(hex: &str) -> Option<u16> {
+    let hex = hex.trim().trim_start_matches('#');
+    if hex.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()? as f64 / 255.0;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()? as f64 / 255.0;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()? as f64 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let d = max - min;
+    if d == 0.0 {
+        return Some(0);
+    }
+    let h = if max == r {
+        ((g - b) / d) % 6.0
+    } else if max == g {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    Some(((h * 60.0).rem_euclid(360.0)).round() as u16)
+}
+
+/// Стиль обложки профиля: если в статус поставлен подарок, фон профиля
+/// окрашивается в цвет его фона Telegram (как в профиле Telegram).
+fn gift_cover_style(claim: Option<&GiftClaim>, hue: u16, enabled: bool) -> (String, bool) {
+    if enabled {
+        if let Some(claim) = claim {
+            let seed = claim_backdrop_seed(claim);
+            if let Some(css) = crate::gift_bg::backdrop_css_for_seed(&claim.id, &seed) {
+                let base_hex = crate::gift_bg::backdrop_color_for_seed(&claim.id, &seed)
+                    .unwrap_or("#7a4bb8");
+                let cover_hue = hex_hue(base_hex).unwrap_or(hue);
+                let (c1, c2, c3, _) = gift_theme(&claim.id);
+                return (
+                    format!(
+                        "--h:{cover_hue};--gft-cover:{base_hex};--g1:{c1};--g2:{c2};--g3:{c3};--gft-bg:{css};"
+                    ),
+                    true,
+                );
+            }
+        }
+    }
+    (format!("--h:{hue};"), false)
 }
 
 /// Значок Premium справа от ника: выбранный подарок вместо звёздочки.
@@ -3152,10 +3200,22 @@ fn ProfileBody(me: String) -> impl IntoView {
     let number_copy = number.clone();
     let bal_me = me.clone();
     let own = me.clone();
+    let status_gift = ctx
+        .state
+        .with(|s| s.premium_gift_for(&me, &user.n));
+    let (cover_style, cover_gift) =
+        gift_cover_style(status_gift.as_ref(), user.hue, user.prem && !user.del);
+    let cover_class = if cover_gift {
+        "cov pm cov-gift"
+    } else if user.prem {
+        "cov pm"
+    } else {
+        "cov"
+    };
 
     view! {
         <div class="profile">
-            <div class=if user.prem { "cov pm" } else { "cov" } style=format!("--h:{}", user.hue)>
+            <div class=cover_class style=cover_style>
                 <i class="orb o1"></i>
                 <i class="orb o2"></i>
                 <i class="orb o3"></i>
@@ -4085,12 +4145,17 @@ fn gift_market_view(
                                 } else {
                                     view! { <img src=img loading="lazy" alt=""/> }.into_any()
                                 };
+                                let market_seed = format!("base:{}", gift.id);
+                                let market_theme =
+                                    gift_theme_class_for(&gift.id, 1, &market_seed);
+                                let market_style =
+                                    gift_theme_style_for(&gift.id, 1, &market_seed);
                                 let card_class = if !in_stock {
-                                    "gft-mcard sold"
+                                    format!("gft-mcard sold {market_theme}")
                                 } else if owned {
-                                    "gft-mcard owned"
+                                    format!("gft-mcard owned {market_theme}")
                                 } else {
-                                    "gft-mcard"
+                                    format!("gft-mcard {market_theme}")
                                 };
                                 let title = if gift.n.trim().is_empty() {
                                     "Подарок".to_string()
@@ -4107,6 +4172,7 @@ fn gift_market_view(
                                 view! {
                                     <button
                                         class=card_class
+                                        style=market_style
                                         type="button"
                                         title=title
                                         on:click=move |_| {
@@ -4776,35 +4842,6 @@ fn gift_detail_view(
                     >
                         {icon("back", 18, false)}
                     </button>
-                    {if has_nav {
-                        view! {
-                            <div class="gft-dnav">
-                                <button
-                                    class="gft-dicon"
-                                    type="button"
-                                    aria-label="Предыдущий подарок"
-                                    title="Предыдущий подарок"
-                                    disabled=prev_gid.is_none()
-                                    on:click=prev_click
-                                >
-                                    {icon("prev", 18, false)}
-                                </button>
-                                <button
-                                    class="gft-dicon"
-                                    type="button"
-                                    aria-label="Следующий подарок"
-                                    title="Следующий подарок"
-                                    disabled=next_gid.is_none()
-                                    on:click=next_click
-                                >
-                                    {icon("next", 18, false)}
-                                </button>
-                            </div>
-                        }
-                        .into_any()
-                    } else {
-                        ().into_any()
-                    }}
                     <button
                         class="gft-dicon"
                         type="button"
@@ -4814,7 +4851,41 @@ fn gift_detail_view(
                         {icon("x", 18, false)}
                     </button>
                 </div>
-                <div class="gft-dsticker">{sticker}</div>
+                <div class="gft-dstage">
+                    {if has_nav {
+                        view! {
+                            <button
+                                class="gft-dicon"
+                                type="button"
+                                aria-label="Предыдущий подарок"
+                                title="Предыдущий подарок"
+                                on:click=prev_click
+                            >
+                                {icon("prev", 18, false)}
+                            </button>
+                        }
+                        .into_any()
+                    } else {
+                        view! { <span class="gft-dnav-sp"></span> }.into_any()
+                    }}
+                    <div class="gft-dsticker">{sticker}</div>
+                    {if has_nav {
+                        view! {
+                            <button
+                                class="gft-dicon"
+                                type="button"
+                                aria-label="Следующий подарок"
+                                title="Следующий подарок"
+                                on:click=next_click
+                            >
+                                {icon("next", 18, false)}
+                            </button>
+                        }
+                        .into_any()
+                    } else {
+                        view! { <span class="gft-dnav-sp"></span> }.into_any()
+                    }}
+                </div>
                 <h2 class="gft-dtitle">{title.clone()}</h2>
                 {subtitle}
                 {copies_dots}
@@ -6887,19 +6958,24 @@ fn ProfileModal(name: String) -> impl IntoView {
     });
     let gifts: Vec<GiftClaim> = ctx.state.with(|s| s.claims_for(&name_for_gifts));
     let gifts_count = gifts.len();
+    let status_gift = ctx
+        .state
+        .with(|s| s.premium_gift_for(&me, &name));
+    let (cover_style, cover_gift) =
+        gift_cover_style(status_gift.as_ref(), user.hue, user.prem && !deleted);
+    let cover_class = if deleted {
+        "cov del"
+    } else if cover_gift {
+        "cov pm cov-gift"
+    } else if user.prem {
+        "cov pm"
+    } else {
+        "cov"
+    };
 
     view! {
         <div>
-            <div
-                class=if deleted {
-                    "cov del"
-                } else if user.prem {
-                    "cov pm"
-                } else {
-                    "cov"
-                }
-                style=format!("--h:{}", user.hue)
-            >
+            <div class=cover_class style=cover_style>
                 <i class="orb o1"></i>
                 <i class="orb o2"></i>
                 <i class="orb o3"></i>

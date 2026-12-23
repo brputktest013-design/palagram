@@ -553,6 +553,19 @@ fn color_name_for_path(path: &str) -> Option<&'static str> {
     }
 }
 
+/// Базовый цвет фона (hex) для подсветки профиля, когда подарок стоит в статусе.
+pub fn backdrop_color_for_seed(id: &str, seed: &str) -> Option<&'static str> {
+    if let Some(idx) = catalog_color_index(id, seed) {
+        return Some(PALETTE[idx].1);
+    }
+    let path = background_for_seed(id, seed)?;
+    let name = color_name_for_path(&path)?;
+    PALETTE
+        .iter()
+        .find(|(palette_name, _)| *palette_name == name)
+        .map(|(_, hex)| *hex)
+}
+
 /// Название фона Telegram (если известно), независимое от модели.
 pub fn background_name_for_seed(id: &str, seed: &str) -> Option<&'static str> {
     let seed = seed.trim();

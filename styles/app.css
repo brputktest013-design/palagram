@@ -2636,6 +2636,13 @@ button.rp span {
     transform: scale(.96);
 }
 
+.gft-mcard.gft-th {
+    border-color: rgba(255, 255, 255, .12);
+    background:
+        var(--gft-bg, none),
+        linear-gradient(145deg, var(--g1, #3f3f46), var(--g2, #18181b) 58%, var(--g3, #0c0c10)) center / cover no-repeat;
+}
+
 .gft-mcard:hover {
     border-color: color-mix(in srgb, var(--ac) 42%, transparent);
 }
@@ -2650,6 +2657,8 @@ button.rp span {
 }
 
 .gft-msticker {
+    position: relative;
+    z-index: 2;
     width: 72px;
     height: 72px;
     display: grid;
@@ -2717,6 +2726,25 @@ button.rp span {
 }
 
 /* Детальная карточка подарка */
+.cov.cov-gift {
+    background:
+        var(--gft-bg, none),
+        linear-gradient(160deg, hsl(var(--h) 70% 28%), hsl(calc(var(--h) + 60) 60% 10%) 75%, #000) center / cover no-repeat;
+}
+
+.cov.cov-gift .orb {
+    background: color-mix(in srgb, var(--gft-cover, #b57edc) 72%, #fff);
+    opacity: .5;
+}
+
+.cov.cov-gift .o2 {
+    background: color-mix(in srgb, var(--gft-cover, #b57edc) 70%, #000);
+}
+
+.cov.cov-gift .o3 {
+    background: color-mix(in srgb, var(--gft-cover, #b57edc) 55%, #fff);
+}
+
 .gft-detail {
     display: flex;
     flex-direction: column;
@@ -2778,16 +2806,24 @@ button.rp span {
     pointer-events: none;
 }
 
-.gft-dnav {
-    display: flex;
+.gft-dstage {
+    width: 100%;
+    display: grid;
+    grid-template-columns: 34px minmax(0, 1fr) 34px;
     align-items: center;
-    gap: 8px;
+    justify-items: center;
+    margin: 4px 0 6px;
+}
+
+.gft-dnav-sp {
+    width: 34px;
+    height: 34px;
 }
 
 .gft-dsticker {
     width: 120px;
     height: 120px;
-    margin: 4px 0 6px;
+    margin: 0;
     display: grid;
     place-items: center;
     filter: drop-shadow(0 14px 18px rgba(0, 0, 0, .34));
@@ -3144,8 +3180,8 @@ button.rp span {
 }
 
 .lite .gft-wallet,
-.lite .gft-mcard,
-.lite .gft-pcard {
+.lite .gft-mcard:not(.gft-th),
+.lite .gft-pcard:not(.gft-th) {
     background: rgba(255, 255, 255, .05);
 }
 
@@ -3436,7 +3472,7 @@ button.rp span {
 }
 
 .lite .gft-wallet,
-.lite .gft-mcard,
+.lite .gft-mcard:not(.gft-th),
 .lite .gft-buycard {
     background: rgba(255, 255, 255, .05);
 }
